@@ -61,7 +61,16 @@
     # fma_pricer_import lisent la meme table. Le defaut est « diffus » et il
     # n'y a PAS de migration de l'historique : les commandes existantes
     # restent en Diffus, le Chantier se declare.
-    "version": "19.0.1.22.0",
+    # 1.23.0 : le connecteur decode les six valeurs de UserInteger2 et pose
+    # la ligne sur la commande. Les deux endroits qui lisaient 0/1/2 passent
+    # par decoder_user_integer2 : `address` est identique a avant pour
+    # 0/1/2, et vaut LRE/CBM/REM pour 3/4/5 au lieu de rester vide — ce qui
+    # aurait fait basculer toute affaire Diffus en ACIER / F2M / La
+    # Remaudiere. Une valeur hors table garde le comportement actuel
+    # (`address` vide) mais est desormais journalisee. L'ecriture sur la
+    # commande ne pose jamais de valeur vide : un fichier sans
+    # REPORTVARIABLES laisse la ligne inchangee.
+    "version": "19.0.1.23.0",
     "description": """
 
     """,

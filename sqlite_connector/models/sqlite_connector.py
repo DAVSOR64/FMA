@@ -14,6 +14,7 @@ from odoo.modules.registry import Registry as registry
 from datetime import datetime, timedelta
 
 from ..ref_logikal import destination_vitrage
+from .ligne_production import decoder_user_integer2
 
 _logger = logging.getLogger(__name__)
 
@@ -527,15 +528,31 @@ class SqliteConnector(models.Model):
         # each item.
         address = ''
 
+        ligne_production = ''
         resultBP=cursor.execute("select subNode, FieldName, SValue from REPORTVARIABLES")
         for row in resultBP :
           if (row[0] == 'UserVars') and (row[1] == 'UserInteger2') :
-            if (row[2] == '0')  :
-                address = 'LRE'
-            if (row[2] == '1') :
-                address = 'CBM'
-            if (row[2] == '2') :
-                address = 'REM'
+            # UserInteger2 DIT LE SITE ET LA LIGNE. 0, 1, 2 sont les trois
+            # sites sur la ligne Chantier ; 3, 4, 5 sont les MEMES sites sur
+            # la ligne Diffus. Seuls 0/1/2 etaient reconnus : une valeur de
+            # 3 a 5 laissait `address` vide, et l'etiquetage quelques lignes
+            # plus bas en concluait ACIER / F2M / La Remaudiere — toute
+            # affaire Diffus serait partie a La Remaudiere en acier. D'ou ce
+            # decodage, livre AVANT que LOGIKAL n'emette les nouvelles
+            # valeurs. La table vit dans ligne_production.py, partagee avec
+            # le pivot de fma_pricer_import pour que les deux lecteurs du
+            # meme fichier ne puissent pas diverger.
+            site, ligne_lue = decoder_user_integer2(row[2])
+            address = site
+            if ligne_lue :
+                ligne_production = ligne_lue
+            if not site :
+                # Comportement inchange — `address` reste vide — mais on le
+                # DIT : une valeur hors table est une saisie de travers dans
+                # le fichier, et elle se corrigeait jusqu'ici en silence.
+                self.log_request(
+                    "Valeur UserInteger2 inconnue : %s" % row[2],
+                    projet, 'Project Data')
           if (row[0] == 'UserVars') and (row[1] == 'UserFloat1') :
                 delaifab = float(row[2])
           
@@ -1628,12 +1645,13 @@ class SqliteConnector(models.Model):
         resultBP=cursor.execute("select subNode, FieldName, SValue from REPORTVARIABLES")
         for row in resultBP :
             if (row[0] == 'UserVars') and (row[1] == 'UserInteger2') :
-                if (row[2] == '0')  :
-                    address = 'LRE'
-                if (row[2] == '1') :
-                    address = 'CBM'
-                if (row[2] == '2') :
-                    address = 'REM'
+                # Meme lecture qu'a l'entete du projet, meme table. Le
+                # fichier est relu ici parce que `address` vient d'etre
+                # remis a vide pour la creation du devis.
+                site, ligne_lue = decoder_user_integer2(row[2])
+                address = site
+                if ligne_lue :
+                    ligne_production = ligne_lue
 
 
         PourRem = 0
@@ -1749,6 +1767,17 @@ class SqliteConnector(models.Model):
                     
                 _logger.warning('Dans la creation du sale order %s' % proj)
                 sale_order = self._resolve_sale_order(proj)
+                # LA LIGNE DE PRODUCTION SUIT LE FICHIER, JAMAIS LE VIDE.
+                # Un export sans table REPORTVARIABLES laisse
+                # `ligne_production` a vide : ecrire cette valeur ferait
+                # repasser en Diffus une affaire declaree Chantier, et
+                # personne ne verrait d'ou vient la bascule. On n'ecrit donc
+                # que du renseigne, et seulement si cela change quelque
+                # chose — la garde suffit a ce que la boucle n'ecrive qu'une
+                # fois, au premier tour qui en a besoin.
+                if (sale_order and ligne_production
+                        and sale_order.fma_ligne_production != ligne_production):
+                    sale_order.fma_ligne_production = ligne_production
                 ana_acc = self.env['account.analytic.account'].search([('name', 'ilike', projet)], limit=1)
                 
                 if sale_order:
