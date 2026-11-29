@@ -53,16 +53,31 @@
     # vitrage, un panneau est systematiquement pose en atelier. Le repli
     # donnait deja chariot, mais en journalisant une non-conformite
     # « (vide) » par panneau et par import, la ou le vide est la norme.
-    "version": "19.0.1.21.0",
+    # 1.22.0 : la commande porte sa LIGNE DE PRODUCTION, Chantier ou Diffus.
+    # LOGIKAL va emettre 3, 4 et 5 dans UserInteger2 : les memes sites qu'en
+    # 0, 1, 2 — La Regrippiere, Cholet-Beaupreau, La Remaudiere — mais sur la
+    # ligne Diffus. Le decodage vit dans models/ligne_production.py, sans
+    # dependance Odoo, pour que le connecteur et le pivot de
+    # fma_pricer_import lisent la meme table. Le defaut est « diffus » et il
+    # n'y a PAS de migration de l'historique : les commandes existantes
+    # restent en Diffus, le Chantier se declare.
+    "version": "19.0.1.22.0",
     "description": """
 
     """,
     # « purchase » : la destination du vitrage lue dans LOGIKAL decide
     # de la commande d'achat, voir models/purchase_order.py.
-    "depends": ["mail", "sale", "product", "purchase", "stock"],
+    # sale_stock est declare pour que SA vue soit chargee — donc appliquee —
+    # avant la notre : c'est lui qui pose warehouse_id sur le formulaire de
+    # commande, et notre xpath s'y ancre. Il s'installe de toute facon des que
+    # sale et stock sont la, mais une dependance implicite n'ordonne rien.
+    "depends": [
+        "mail", "sale", "product", "purchase", "stock", "sale_stock",
+    ],
     "data": [
         "views/sqlite_connector.xml",
         "views/product_views.xml",
+        "views/sale_order_views.xml",
         "security/ir.model.access.csv",
     ],
     "installable": True,

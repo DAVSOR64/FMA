@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+
+    <!-- La ligne de production sur le formulaire, a cote de l'entrepot.
+
+         L'ancrage se fait sur @name et jamais sur @string : un selecteur par
+         libelle leve un ParseError des que la traduction bouge. « warehouse_id »
+         est pose sur ce formulaire par sale_stock, declare en dependance pour
+         que sa vue soit chargee — donc appliquee — avant celle-ci. -->
+    <record id="view_order_form_ligne_production" model="ir.ui.view">
+        <field name="name">sale.order.form.ligne.production</field>
+        <field name="model">sale.order</field>
+        <field name="inherit_id" ref="sale.view_order_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='warehouse_id']" position="after">
+                <field name="fma_ligne_production"/>
+            </xpath>
+        </field>
+    </record>
+
+    <!-- En colonne de liste, affichee par defaut.
+
+         optional="show" et non "hide" : la colonne doit se voir sans que
+         chacun aille la cocher. Odoo garde dans le NAVIGATEUR les colonnes
+         optionnelles deja reglees sur un ecran, donc ceux qui ont deja
+         personnalise leur liste devront l'ajouter a la main une fois. -->
+    <record id="view_quotation_tree_ligne_production" model="ir.ui.view">
+        <field name="name">sale.order.list.ligne.production</field>
+        <field name="model">sale.order</field>
+        <field name="inherit_id" ref="sale.view_quotation_tree"/>
+        <field name="arch" type="xml">
+            <xpath expr="//list/field[@name='amount_total']" position="after">
+                <field name="fma_ligne_production" optional="show"/>
+            </xpath>
+        </field>
+    </record>
+
+    <!-- Filtres et regroupement.
+
+         L'ancrage porte sur la balise search elle-meme, et non sur un filtre
+         nomme du standard : un nom qui disparait d'une version a l'autre
+         ferait echouer l'installation. Les filtres de regroupement sont a
+         PLAT, sans <group> : depuis la 19.0 un <group> dans une vue de
+         recherche leve un ParseError. -->
+    <record id="view_sales_order_filter_ligne_production" model="ir.ui.view">
+        <field name="name">sale.order.search.ligne.production</field>
+        <field name="model">sale.order</field>
+        <field name="inherit_id" ref="sale.view_sales_order_filter"/>
+        <field name="arch" type="xml">
+            <search position="inside">
+                <separator/>
+                <filter string="Ligne 1 - Chantier"
+                        name="fma_ligne_chantier"
+                        domain="[('fma_ligne_production', '=', 'chantier')]"/>
+                <filter string="Ligne 2 - Diffus"
+                        name="fma_ligne_diffus"
+                        domain="[('fma_ligne_production', '=', 'diffus')]"/>
+                <separator/>
+                <filter string="Ligne de production"
+                        name="groupby_fma_ligne_production"
+                        context="{'group_by': 'fma_ligne_production'}"/>
+            </search>
+        </field>
+    </record>
+
+</odoo>
