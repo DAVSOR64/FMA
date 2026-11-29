@@ -302,6 +302,12 @@ class Quotation:
     #: Site qui a chiffre — « FMA » ou « F2M ». Il departage les postes de
     #: charge homonymes des deux ateliers (« Debit FMA » / « Debit F2M »).
     site: str = ""
+    #: Ligne de production de l'affaire — « chantier », « diffus », ou vide.
+    #: Lue dans UserInteger2, la meme variable que le site de fabrication :
+    #: 0/1/2 pour les trois sites en Chantier, 3/4/5 pour les memes en
+    #: Diffus. Vide quand le fichier ne la porte pas, et un vide ne s'ecrit
+    #: jamais sur la commande. TechDesign ne connait pas cette notion.
+    ligne: str = ""
     #: Vrai si l'optimisation de debit est attribuable lot par lot. Faux quand
     #: une barre porte des coupes de plusieurs lots : les barres du fichier ne
     #: sont alors exploitables ni en achat ni en production.

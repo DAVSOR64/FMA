@@ -23,6 +23,16 @@ import os
 import re
 import sqlite3
 
+# LE SEUL IMPORT ODOO DE CE FICHIER, ET IL EST ASSUME. La table de decodage de
+# UserInteger2 doit etre LA MEME que celle du connecteur historique : deux
+# lecteurs du meme fichier qui concluraient l'inverse l'un de l'autre sur la
+# ligne de production seraient pires que pas de ligne du tout. Le module
+# importe ne depend lui-meme de rien — c'est un dictionnaire et une fonction —
+# et sqlite_connector est une dependance declaree de ce module.
+from odoo.addons.sqlite_connector.models.ligne_production import (
+    decoder_user_integer2,
+)
+
 from .schema import Bar, Component, Cut, Lot, Menuiserie, Operation, Quotation
 
 #: Nom donne au lot regroupant les positions hors lot (eco-contribution,
@@ -241,6 +251,35 @@ def _site(con):
     return (row[0] or "").strip() if row else ""
 
 
+def _ligne(con):
+    """Ligne de production de l'affaire : « chantier », « diffus », ou vide.
+
+    Meme variable que le site de fabrication — ``UserInteger2`` sous le noeud
+    « UserVars » — et meme table de decodage que le connecteur historique. Les
+    deux lecteurs du meme fichier doivent conclure la meme chose : importer la
+    table depuis ``sqlite_connector`` plutot que la recopier est ce qui le
+    garantit.
+
+    ``SubNode`` est ecrit comme dans ``_site`` : SQLite ne distingue pas la
+    casse des identifiants, mais autant que les deux requetes se ressemblent.
+
+    Vide quand la table ou la ligne manque : un export ancien ne doit pas
+    faire echouer l'import pour une variable d'entete.
+    """
+    try:
+        row = con.execute(
+            "select SValue from REPORTVARIABLES"
+            " where SubNode = 'UserVars' and FieldName = 'UserInteger2'"
+            " limit 1"
+        ).fetchone()
+    except Exception:
+        return ""
+    if not row:
+        return ""
+    _site_lu, ligne = decoder_user_integer2(row[0])
+    return ligne
+
+
 def _profils_connus(con):
     """Les codes que LOGIKAL declare PROFILES pour cette affaire.
 
@@ -407,6 +446,7 @@ def _parse(con, source, site_defaut=""):
     # de charge homonymes : il choisit la TABLE DES TEMPS. Lire une affaire
     # F2M avec la table FMA lui fabrique un vitrage qu'elle n'a pas.
     quo.site = _site(con) or (site_defaut or "")
+    quo.ligne = _ligne(con)
 
     suppliers = _suppliers(con)
 

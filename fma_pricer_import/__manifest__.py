@@ -111,7 +111,14 @@
     # atelier. Le connecteur l'imposait, le pivot lisait Info2 sans
     # distinction -- deux lecteurs du meme fichier qui pouvaient conclure
     # l'inverse l'un de l'autre sur le meme panneau.
-    "version": "19.0.1.60.0",
+    # 1.61.0 : le pivot lit la LIGNE DE PRODUCTION dans UserInteger2 et la
+    # pose sur la commande. C'est l'import Pricer qui cree les lots : sans
+    # cette lecture, il ne saurait pas distinguer une affaire Chantier d'une
+    # affaire Diffus. La table de decodage est importee de sqlite_connector
+    # et non recopiee — deux lecteurs du meme fichier ne doivent pas pouvoir
+    # conclure l'inverse l'un de l'autre. Jamais de valeur vide ecrite :
+    # TechDesign ne porte pas cette notion et laisse la ligne inchangee.
+    "version": "19.0.1.61.0",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """

@@ -228,6 +228,21 @@ class FmaPricerEngine(models.AbstractModel):
             # et elle est propre a chaque article.
             fma_longueurs_unitaires=dict(quotation.longueurs_unitaires or {}),
         )
+        # LA LIGNE DE PRODUCTION, QUAND LE FICHIER LA PORTE.
+        # Jamais de valeur vide : un export sans REPORTVARIABLES, ou un
+        # chiffrage TechDesign — qui ne connait pas cette notion — laisse
+        # `quotation.ligne` vide, et ecrire ce vide ferait repasser en Diffus
+        # une affaire declaree Chantier. On n'ecrit que du renseigne, et
+        # seulement si cela change quelque chose : sinon le fil de la
+        # commande se remplirait d'un message a chaque reimport.
+        if quotation.ligne and order.fma_ligne_production != quotation.ligne:
+            order.fma_ligne_production = quotation.ligne
+            libelles = dict(order._fields["fma_ligne_production"].selection)
+            order.message_post(body=_(
+                "Import pricer : ligne de production « %s ».",
+                libelles.get(quotation.ligne, quotation.ligne),
+            ))
+
         self._check_offer_matches(order, quotation)
         self._check_bars_usable(order, quotation)
 
