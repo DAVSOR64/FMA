@@ -121,6 +121,10 @@ def fma_complexite_etiquette(ordre, produit):
     repli, pour les ordres anterieurs a cette pose et pour les lots saisis a
     la main — et on n'en retient alors que les niveaux.
     """
+    # L'OF d'affaire (Chantier) porte la complexite de TOUTE l'affaire :
+    # c'est la menuiserie qui fait foi sur son etiquette.
+    if ordre and getattr(ordre, "fma_of_affaire", False):
+        ordre = None
     if ordre and "x_studio_niveau_de_complexite" in ordre._fields:
         court = fma_complexite_courte(ordre.x_studio_niveau_de_complexite)
         if court:
@@ -224,6 +228,19 @@ class StockLot(models.Model):
                     or actuel.lot_production_type != "assemblage"
                 ):
                     resultat[serie.id] = ordre
+        # LIGNE CHANTIER : la menuiserie sort en CO-PRODUIT de l'OF
+        # d'assemblage de l'affaire. Son numero n'est pas dans
+        # lot_producing_ids — reserve a l'article de l'ordre — mais dans
+        # fma_series_menuiserie_ids. C'est cet ordre-la qui la fabrique, et
+        # qu'un scan doit ouvrir.
+        affaires = self.env["mrp.production"].sudo().search(
+            [("fma_series_menuiserie_ids", "in", ids),
+             ("state", "!=", "cancel")],
+            order="id")
+        for ordre in affaires:
+            for serie in ordre.fma_series_menuiserie_ids:
+                if serie.id in ids:
+                    resultat[serie.id] = ordre
         return resultat
 
     def _fma_contexte(self, ordre=None):
@@ -234,6 +251,11 @@ class StockLot(models.Model):
             ordre = serie._fma_productions().get(serie._origin.id)
         ordre = (ordre or self.env["mrp.production"]).sudo()
         ligne_lot = ordre.lot_line_id
+        if not ligne_lot and ordre.fma_of_affaire:
+            # L'OF d'affaire (Chantier) couvre toutes les lignes du lot : la
+            # ligne de CETTE menuiserie est celle de son article.
+            ligne_lot = ordre.lot_fabrication_id.line_ids.filtered(
+                lambda l: l.product_id == serie.product_id)[:1]
         ligne = ordre.lot_sale_line_id or ligne_lot.sale_line_id
         # La ligne de vente d'abord — c'est elle qui designe LA menuiserie —,
         # puis la meme resolution que l'etiquette de debit : les deux

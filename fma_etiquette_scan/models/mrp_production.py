@@ -121,6 +121,15 @@ class MrpProduction(models.Model):
         for ordre in self._fma_ordre_etiquettes():
             if ordre.state == "cancel":
                 continue
+            if ordre.fma_of_affaire and ordre.fma_series_menuiserie_ids:
+                # Ligne Chantier : un seul ordre, une etiquette par
+                # menuiserie, dans l'ordre des lignes du lot puis des rangs.
+                lignes = ordre.lot_fabrication_id.line_ids
+                rang = {l.product_id.id: (l.sequence or 0, l.id) for l in lignes}
+                for serie in ordre.fma_series_menuiserie_ids.sorted(
+                        lambda s: (rang.get(s.product_id.id, (0, 0)), s.name)):
+                    etiquettes.append(serie._fma_etiquette_vals(ordre))
+                continue
             if ordre.lot_producing_ids:
                 for serie in ordre.lot_producing_ids:
                     etiquettes.append(serie._fma_etiquette_vals(ordre))

@@ -234,6 +234,14 @@ Les OF sont **confirmés à la génération** et reprennent l'**atelier** et le 
 
 Sur l'OF de débit, la **fin de fabrication macro** est renseignée automatiquement.
 
+### 6.3 bis Ligne Chantier / ligne Diffus
+
+La variable LOGIKAL `UserInteger2` donne le site et la ligne : 0 = LRE Diffus, 1 = CBM Chantier, 2 = REM Chantier, 3 = LRE Chantier, 4 = CBM Diffus, 5 = REM Diffus. La ligne et le site sont portés par la commande (« Ligne de production », « Site de production ») et la ligne se lit dans l'atelier des OF : « LRE Chantier », « LRE Diffus »…
+
+* **Diffus** : rien ne change. Un ou plusieurs lots (8 menuiseries au plus), un OF de débit par lot, un OF d'assemblage par menuiserie.
+* **Chantier** : l'affaire tient en **un seul lot**, sans plafond. Les phases du fichier sont réunies à l'import. « Générer les OF » donne **un OF de débit** et **un OF d'assemblage d'affaire** (article « <commande>_ASM »). Les menuiseries en sortent en co-produits, chacune avec son numéro de série : une étiquette et un casier par menuiserie, comme en Diffus. La nomenclature reste sur chaque ligne de vente ; les OF par menuiserie créés par l'approvisionnement sont vidés dans l'OF d'affaire puis annulés. La complexité et la charge par poste sont celles des menuiseries additionnées : la planification est la même qu'en Diffus.
+* Scanner l'étiquette d'une menuiserie Chantier ouvre l'OF d'affaire ; le déclarer termine toute l'affaire.
+
 ### 6.4 Traçabilité matière débit → assemblage
 
 L'OF Débit produit un article intermédiaire — l'**Ensemble débité** (`DEB-LOT`) — que chaque OF Assemblage consomme, en plus des composants de sa propre nomenclature. C'est ce qui matérialise le lien entre le débit, mutualisé sur le lot, et l'assemblage, fait menuiserie par menuiserie.

@@ -3494,7 +3494,19 @@ class FmaLotFabrication(models.Model):
             nombre = max(int(ligne.product_qty or 0), len(du_lot))
             if len(du_lot) < nombre:
                 prevu = self._composants_unitaires(ligne.product_id)
-                du_lot += [("", prevu)] * (nombre - len(du_lot))
+                # LIGNE CHANTIER : les menuiseries sortent de l'OF d'affaire,
+                # leurs numeros y sont poses d'avance. Le casier garde ainsi
+                # le numero de sa menuiserie, comme en Diffus.
+                series = []
+                if not du_lot and ligne.production_id.fma_of_affaire:
+                    series = ligne.production_id.fma_series_menuiserie_ids.filtered(
+                        lambda s: s.product_id == ligne.product_id
+                    ).sorted("name").mapped("name")
+                manque = nombre - len(du_lot)
+                du_lot += [
+                    (series[i] if i < len(series) else "", prevu)
+                    for i in range(manque)
+                ]
 
             for rang, (serie, contenu) in enumerate(du_lot, start=1):
                 for article, qty, uom in contenu:

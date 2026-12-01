@@ -3,7 +3,11 @@
     "name": "FMA Etiquettes, scan atelier et SAV",
     # 1.0.0 : etiquette par menuiserie (Code128 + QR), poste de scan pour la
     # declaration de fabrication, localisation et SAV au numero de serie.
-    "version": "19.0.1.6.0",
+    # 1.7.0 : ligne Chantier. Les menuiseries sortent en co-produits de
+    # l'OF d'assemblage d'affaire : leurs etiquettes se lisent dans
+    # fma_series_menuiserie_ids, le scan ouvre cet ordre, et l'etiquette
+    # garde la complexite de LA menuiserie, pas celle de l'affaire.
+    "version": "19.0.1.7.0",
     "category": "Manufacturing",
     "summary": "Une etiquette par menuiserie : declaration de fabrication au "
                "scan, localisation et SAV au numero de serie",
