@@ -117,7 +117,16 @@
     # le nom en texte, puis « Ouvrir » -- affichaient deux fois la meme chose
     # et laissaient le piege en place : on clique sur « Lot », on tombe dans
     # la cellule.
-    "version": "19.0.1.117.0",
+    # 1.117.1 : en secours du cycle, les assemblages d'un lot demarrent
+    # ensemble. _chainer_debit_et_assemblage retroplanifie chaque assemblage
+    # separement : ils finissent le meme jour mais demarrent chacun selon leur
+    # charge, et un lot s'etalait (A26-11-10255 : debit le 8 mars, assemblages
+    # le 9 et le 11). Le cycle, lui, les fait partir ensemble. On aligne donc
+    # les retardataires sur le premier debut, en reculant leur fin de fab du
+    # meme nombre de jours ouvres : ils finissent plus tot, jamais plus tard,
+    # et le controle de livraison ne peut pas s'y opposer. Le premier debut
+    # ne bouge pas, le debit reste cale sur sa veille ouvree.
+    "version": "19.0.1.117.1",
     "category": "Manufacturing",
     "summary": "Mise en lot des menuiseries : commerce (devis) -> production (OF debit + OF assemblage)",
     "description": """

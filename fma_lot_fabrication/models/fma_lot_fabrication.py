@@ -1514,6 +1514,82 @@ class FmaLotFabrication(models.Model):
             self._achats_a_revoir())
         return True
 
+    def _aligner_debut_assemblages(self, assemblages):
+        """Fait demarrer le meme jour tous les assemblages du lot.
+
+        POURQUOI. Le secours retroplanifie chaque assemblage SEPAREMENT depuis
+        la livraison : ils finissent le meme jour, mais chacun demarre selon
+        sa propre charge. Une menuiserie qui demande deux jours de plus
+        demarre deux jours plus tot. Sur A26-11-10255 : debit le 8 mars,
+        assemblages le 9 et le 11 — l'atelier avait un lot qui s'etalait, et
+        un ordre isole trois jours apres le debit.
+
+        Le cycle, lui, date les postes et non les ordres : tous les
+        assemblages d'un lot y partent ensemble, et l'atelier lance le lot
+        d'un bloc derriere le debit. C'est ce comportement qu'on reproduit
+        ici, pour que l'echec du cycle ne change pas la forme du planning.
+
+        ON AVANCE, ON NE RECULE JAMAIS. Chaque assemblage en retard voit sa
+        fin de fabrication reculer du MEME nombre de jours ouvres que son
+        debut : il finit donc plus tot qu'avant, jamais plus tard. Le controle
+        de livraison de ``compute_macro_schedule_from_date_fin`` ne peut pas
+        s'y opposer.
+
+        Les ordres dont des operations sont commencees ne sont pas touches :
+        ce qui est en cours ne se redate pas.
+        """
+        self.ensure_one()
+        # mrp_capacity_planning n'est pas une dependance declaree de ce
+        # module — meme garde que le reste du chainage.
+        if not hasattr(assemblages, "_previous_working_day"):
+            return False
+
+        jours = {}
+        for mo in assemblages:
+            if not mo.date_start:
+                continue
+            jours[mo] = fields.Datetime.to_datetime(mo.date_start).date()
+        if len(set(jours.values())) < 2:
+            # Un seul jour de debut : il n'y a rien a aligner.
+            return False
+
+        premier = min(jours.values())
+        alignes = self.env["mrp.production"]
+        for mo, debut in jours.items():
+            if debut <= premier:
+                continue
+            if mo._dates_of_figees():
+                continue
+            fin = mo._date_fin_de_fab()
+            if not fin:
+                # Sans fin de fab, rien a reculer : la replanification de cet
+                # ordre n'a aucune borne a reprendre.
+                continue
+
+            # Le nombre de jours OUVRES entre son debut et le premier. On le
+            # compte en reculant, puis on applique le meme nombre de pas a la
+            # fin : la duree de l'ordre est conservee.
+            poste = mo.workorder_ids[:1].workcenter_id
+            pas, jour = 0, debut
+            while jour > premier and pas < 365:
+                jour = mo._previous_working_day(jour, poste)
+                pas += 1
+            for _rang in range(pas):
+                fin = mo._previous_working_day(fin, poste)
+
+            mo._set_date_fin_de_fab(fin)
+            mo.compute_macro_schedule_from_date_fin()
+            alignes |= mo
+
+        if alignes:
+            self.message_post(body=_(
+                "Planification : %(nb)s assemblage(s) avances pour demarrer "
+                "le %(jour)s avec le reste du lot — %(noms)s.",
+                nb=len(alignes), jour=fields.Date.to_string(premier),
+                noms=", ".join(alignes.mapped("name")),
+            ))
+        return bool(alignes)
+
     def _decaler_assemblages(self, assemblages, decalage, debit):
         """Applique le decalage du debit aux assemblages, sans en croiser un.
 
@@ -1851,6 +1927,11 @@ class FmaLotFabrication(models.Model):
                         mo.compute_macro_schedule_from_sale(
                             commande or mo, security_days=security_days
                         )
+
+            # LES ASSEMBLAGES D'UN LOT DEMARRENT ENSEMBLE, comme le fait le
+            # cycle. Pose avant la lecture des debuts : le premier d'entre
+            # eux ne bouge pas, le debit reste donc cale sur sa veille.
+            self._aligner_debut_assemblages(assemblages)
 
             debuts = [d for d in assemblages.mapped("date_start") if d]
             if not debuts:
