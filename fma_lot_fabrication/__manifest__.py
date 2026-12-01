@@ -126,7 +126,12 @@
     # meme nombre de jours ouvres : ils finissent plus tot, jamais plus tard,
     # et le controle de livraison ne peut pas s'y opposer. Le premier debut
     # ne bouge pas, le debit reste cale sur sa veille ouvree.
-    "version": "19.0.1.117.1",
+    # 1.117.2 : le cycle resequence les operations avant de les dater. Le
+    # resequencement aligne `sequence` sur `op_sequence`
+    # (mrp_capacity_planning 1.1.1), mais le chemin du cycle ne l'appelait
+    # nulle part : sans cet appel, la correction ne servait qu'aux
+    # replanifications.
+    "version": "19.0.1.117.2",
     "category": "Manufacturing",
     "summary": "Mise en lot des menuiseries : commerce (devis) -> production (OF debit + OF assemblage)",
     "description": """
