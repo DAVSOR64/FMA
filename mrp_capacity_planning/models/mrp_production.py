@@ -180,7 +180,34 @@ class MrpProduction(models.Model):
         return replannable.sorted(lambda w: (w.op_sequence or 9999, w.id))
 
     def _resequence_workorders_from_workcenter_code(self):
-        """Recalcule op_sequence depuis le code du poste de travail."""
+        """Recalcule op_sequence ET sequence depuis le code du poste.
+
+        POURQUOI `sequence` AUSSI, ET PAS SEULEMENT `op_sequence`.
+        `op_sequence` est a nous : le retroplanning s'en sert pour ordonner
+        les operations, et il avait raison. Mais ODOO, lui, ne le connait
+        pas : il lit le champ natif `sequence`, reste dans l'ordre de
+        CREATION de la gamme. Et quand on ecrit la date d'un ordre de
+        travail, mrp_workorder.write fait ceci (addons/mrp, v19) :
+
+            if workorder == workorder.production_id.workorder_ids[0] \
+                    and 'date_start' in values:
+                workorder.production_id.write({'date_start': ...})
+            if workorder == workorder.production_id.workorder_ids[-1] \
+                    and 'date_finished' in values:
+                workorder.production_id.write({'date_finished': ...})
+
+        Son « premier » et son « dernier » se lisent donc sur `sequence`.
+        Mesure sur LRE/LRE/05247 : gamme creee Montage, CU, Usinage — donc
+        sequence 100, 101, 102 — alors que l'ordre reel est CU (20), Usinage
+        (30), Montage (40). Le cycle avait bien pose le 9 mars sur l'OF ;
+        l'ecriture du Montage, « premier » au sens d'Odoo, l'a ecrase par le
+        11 mars. Son jumeau 05246, dont la gamme etait creee dans le bon
+        ordre, tombait juste par chance.
+
+        Aligner les deux champs fait que le premier d'Odoo est le vrai
+        premier. Cela corrige du meme geste l'ORDRE AFFICHE a l'atelier, qui
+        listait le montage avant l'usinage.
+        """
         self.ensure_one()
         for wo in self.workorder_ids.filtered(lambda w: w.state not in ('done', 'cancel')):
             code = wo.workcenter_id.code if wo.workcenter_id else False
@@ -188,8 +215,13 @@ class MrpProduction(models.Model):
                 seq = int(str(code).strip())
             except (TypeError, ValueError, AttributeError):
                 seq = 9999
+            vals = {}
             if wo.op_sequence != seq:
-                wo.write({'op_sequence': seq})
+                vals['op_sequence'] = seq
+            if 'sequence' in wo._fields and wo.sequence != seq:
+                vals['sequence'] = seq
+            if vals:
+                wo.write(vals)
         return True
 
     def _resequence_workorders_for_planning(self, workorders):

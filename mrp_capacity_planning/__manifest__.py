@@ -1,7 +1,15 @@
 # -*- coding: utf-8 -*-
 {
     'name': 'FMA - Planning & Capacité',
-    'version': '19.0.1.1.0',
+    # 1.1.1 : le champ natif `sequence` des ordres de travail est aligne sur
+    # `op_sequence`. Odoo reporte sur l'OF la date de son PREMIER ordre de
+    # travail -- workorder_ids[0], donc l'ordre de `sequence`, reste celui de
+    # CREATION de la gamme -- et celle du dernier. Sur LRE/LRE/05247, gamme
+    # creee Montage/CU/Usinage, le « premier » d'Odoo etait le Montage : le
+    # cycle posait le 9 mars sur l'OF et l'ecriture du Montage l'ecrasait par
+    # le 11. Son jumeau 05246 tombait juste par chance. Aligner les deux
+    # champs corrige les dates et, du meme geste, l'ordre affiche a l'atelier.
+    'version': '19.0.1.1.1',
     'category': 'Manufacturing',
     'summary': 'Planification macro, capacité ressources et réordonnancement FMA',
     'author': 'Paxo Consulting',
