@@ -111,7 +111,17 @@
     # atelier. Le connecteur l'imposait, le pivot lisait Info2 sans
     # distinction -- deux lecteurs du meme fichier qui pouvaient conclure
     # l'inverse l'un de l'autre sur le meme panneau.
-    "version": "19.0.1.60.0",
+    # 1.60.1 : la quantite d'une ligne de commande est la somme de TOUTES
+    # les empreintes qui y tombent. _find_sale_line rapproche aussi par
+    # reference de position et par designation : deux menuiseries de
+    # definition differente sous le meme repere trouvent la meme ligne, et
+    # _set_quantities ecrivait sa quantite une fois par empreinte — la
+    # derniere gagnait. _sync_lot_lines, qui regroupe par ligne, affectait la
+    # somme, et la contrainte bloquait l'import entier (A26-03-01167/2 :
+    # « vous avez loti 14.0 unites alors que la commande n'en porte que
+    # 2.0 »). Le regroupement est desormais signale dans le fil de la
+    # commande, sans bloquer.
+    "version": "19.0.1.60.1",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """
