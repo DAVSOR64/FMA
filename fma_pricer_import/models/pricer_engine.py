@@ -1974,12 +1974,23 @@ class FmaPricerEngine(models.AbstractModel):
             return set()
         tranche = order.x_tranche if "x_tranche" in order._fields else 0
         refs = set()
-        for affaire in ((order.name or ""), (project or "")):
+        for origine in ((order.name or ""), (project or "")):
+            brut = origine.strip()
             # Une affaire lotie s'ecrit « A26-.../2 » dans le fichier ; le
             # numero de tranche est repris a part dans la reference.
-            affaire = affaire.split("/")[0].strip()
+            affaire = brut.split("/")[0].strip()
             if not affaire:
                 continue
+
+            # LE NOM DU DEVIS PORTE DEJA SA TRANCHE, et c'est la seule source
+            # sur laquelle on puisse compter. Le code la coupait pour la
+            # reconstruire depuis x_tranche — or ce champ vaut 0 sur
+            # A26-03-01167/2, dont le nom dit pourtant « /2 ». On rebatissait
+            # donc « A26-03-01167/0_... » quand l'article s'appelle
+            # « A26-03-01167/2_... » : le rapprochement par reference ne
+            # pouvait pas aboutir, et tout retombait sur la designation.
+            # On essaie donc le nom TEL QUEL, en plus des recompositions.
+            refs.add(("%s_%s" % (brut, position)).upper())
             refs.add(("%s_%s" % (affaire, position)).upper())
             refs.add(("%s/%s_%s" % (affaire, tranche or 0, position)).upper())
         return refs

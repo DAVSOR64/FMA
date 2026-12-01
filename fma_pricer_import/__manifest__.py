@@ -139,7 +139,12 @@
     # « A26-.../2_F8.5 - TR7 ». La passe ne pouvait donc pas aboutir, et tout
     # retombait sur la designation : c'est la cause premiere de la fusion des
     # sept lignes « E30 » de A26-03-01167/2.
-    "version": "19.0.1.60.3",
+    # 1.60.4 : la tranche se lit dans le NOM du devis. _refs_position coupait
+    # « A26-03-01167/2 » apres l'affaire puis recomposait la tranche depuis
+    # x_tranche -- qui vaut 0 sur cette commande, alors que son nom dit « /2 ».
+    # On rebatissait « A26-03-01167/0_F8.5 - TR7 » quand l'article s'appelle
+    # « A26-03-01167/2_F8.5 - TR7 ». Le nom est desormais essaye tel quel.
+    "version": "19.0.1.60.4",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """
