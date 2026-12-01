@@ -357,18 +357,48 @@ class FmaPricerEngine(models.AbstractModel):
         La quantite est fixee *avant* la creation des affectations, sinon la
         contrainte « quantite lotie <= quantite commandee » se declencherait au
         passage.
+
+        LE CUMUL SE FAIT PAR LIGNE, ET NON PAR EMPREINTE. Plusieurs empreintes
+        peuvent retomber sur la MEME ligne de commande : ``_find_sale_line``
+        cherche d'abord par empreinte, puis par reference de position, puis par
+        designation. Deux menuiseries au meme repere de base mais de definition
+        technique differente — un composant, une coupe, une cote — portent deux
+        empreintes et trouvent pourtant la meme ligne.
+
+        La boucle tournait alors ``for sig, line in sale_lines.items()`` et
+        ecrivait la quantite de cette ligne UNE FOIS PAR EMPREINTE : 12, puis
+        2. La derniere ecriture gagnait, la ligne restait a 2 — tandis que
+        ``_sync_lot_lines``, qui regroupe par ligne, y affectait 12 + 2 = 14.
+        La contrainte « quantite lotie <= quantite commandee » bloquait alors
+        l'import entier : « vous avez loti 14.0 unites alors que la commande
+        n'en porte que 2.0 » (A26-03-01167/2, ligne F8.5 – TR7).
+
+        On cumule donc par ``line.id`` et on n'ecrit qu'une fois par ligne
+        distincte. Le regroupement est SIGNALE sans etre bloque : deux
+        menuiseries vraiment differentes sous un meme repere partagent un seul
+        article et une seule nomenclature, ce qui est une question pour le
+        bureau d'etudes, pas pour l'import.
         """
         keys = {lot.guid or lot.ref for lot in lots_pivot}
 
-        incoming = {}
+        entrant = {}
+        empreintes = {}
         for lot_pivot in lots_pivot:
             for men in lot_pivot.menuiseries:
                 if not men.is_manufactured:
                     continue
                 sig = signature_hash(men)
-                incoming[sig] = incoming.get(sig, 0.0) + men.qty
+                line = sale_lines.get(sig)
+                if not line:
+                    # Menuiserie sans ligne : elle ne pese sur aucune
+                    # quantite. Le manque est signale ailleurs.
+                    continue
+                entrant[line.id] = entrant.get(line.id, 0.0) + men.qty
+                empreintes.setdefault(line.id, set()).add(sig)
 
-        for sig, line in sale_lines.items():
+        # union() dedoublonne : une ligne visee par trois empreintes n'est
+        # parcourue qu'une fois, et n'est donc ecrite qu'une fois.
+        for line in self.env["sale.order.line"].union(*sale_lines.values()):
             # Ce que les *autres* lots fabriquent deja de cette ligne.
             others = sum(
                 alloc.product_qty
@@ -378,7 +408,18 @@ class FmaPricerEngine(models.AbstractModel):
                 if (alloc.lot_id.pricer_lot_key or alloc.lot_id.logikal_ref)
                 not in keys
             )
-            line.product_uom_qty = others + incoming.get(sig, 0.0)
+            line.product_uom_qty = others + entrant.get(line.id, 0.0)
+
+            if len(empreintes.get(line.id, ())) > 1:
+                line.order_id.message_post(body=_(
+                    "Import pricer : la ligne %(ligne)s regroupe "
+                    "%(n)s menuiseries de definitions differentes sous le "
+                    "meme repere. La quantite est leur somme, mais la "
+                    "nomenclature de l'article est celle de la derniere "
+                    "lue : verifiez-la.",
+                    ligne=line.product_id.display_name or line.name or "",
+                    n=len(empreintes[line.id]),
+                ))
 
     # ------------------------------------------------------------------
     # Controles
