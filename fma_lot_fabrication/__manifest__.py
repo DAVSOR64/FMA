@@ -131,7 +131,23 @@
     # Le mouvement de collecte, lui, reste mutualise : les morceaux partagent
     # son chainage. Le total achete ne bouge pas, chaque lot arrondissant sa
     # part au-dessus sur ce qui RESTE de la ligne.
-    "version": "19.0.1.118.0",
+    # 1.118.1 : reprise des correctifs livres en production sur la lignee
+    # main (1.117.1 et 1.117.2 la-bas). Le numero monte au-dessus du 1.118.0
+    # de cette branche pour que la mise a jour se joue quel que soit l'etat
+    # de la base.
+    #   - En secours du cycle, les assemblages d'un lot demarrent ensemble.
+    #     _chainer_debit_et_assemblage retroplanifiait chaque assemblage
+    #     separement : ils finissaient le meme jour mais demarraient chacun
+    #     selon leur charge, et le lot s'etalait (A26-11-10255 : debit le 8
+    #     mars, assemblages le 9 et le 11). On aligne les retardataires sur
+    #     le premier debut en reculant leur fin de fab du meme nombre de
+    #     jours ouvres : ils finissent plus tot, jamais plus tard.
+    #   - Le cycle resequence les operations avant de les dater. Le
+    #     resequencement aligne le champ natif "sequence" sur "op_sequence"
+    #     (mrp_capacity_planning 1.1.1), mais le chemin du cycle ne l'appelait
+    #     nulle part : sans cet appel, la correction ne servait qu'aux
+    #     replanifications.
+    "version": "19.0.1.118.1",
     "category": "Manufacturing",
     "summary": "Mise en lot des menuiseries : commerce (devis) -> production (OF debit + OF assemblage)",
     "description": """
