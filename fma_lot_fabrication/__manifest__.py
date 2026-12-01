@@ -160,7 +160,21 @@
     # ni pour « LRE Diffus » — les tableaux de charge afficheront ces
     # ateliers sans capacite tant qu'on ne les aura pas reparties, ou
     # regroupe la charge par site.
-    "version": "19.0.1.119.0",
+    # 1.120.0 : ligne Chantier, UN OF d'assemblage par affaire.
+    # - Le plafond de menuiseries par lot ne s'applique pas au Chantier,
+    #   dont l'affaire tient en un seul lot.
+    # - Les OF par menuiserie, toujours crees par l'appro standard, sont
+    #   vides dans un OF d'affaire (« <commande>_ASM ») : composants et
+    #   menuiseries DEPLACES (le lien vers la livraison tient), operations
+    #   cumulees par poste (meme charge), un numero de serie par menuiserie
+    #   en co-produit, cout reparti au prorata du cout standard. Les OF vides
+    #   sont annules. Voir models/fma_lot_chantier.py et
+    #   tests/test_of_affaire_chantier.py. Le Diffus garde la scission.
+    # - La liste de quincaillerie numerote les casiers d'un lot Chantier avec
+    #   les numeros de l'OF d'affaire.
+    # Nouveaux champs (fma_of_affaire, fma_series_menuiserie_ids) : montee
+    # de version obligatoire.
+    "version": "19.0.1.120.0",
     "category": "Manufacturing",
     "summary": "Mise en lot des menuiseries : commerce (devis) -> production (OF debit + OF assemblage)",
     "description": """
