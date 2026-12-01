@@ -132,7 +132,14 @@
     # destruction est allee au bout. Deux articles differents ne se
     # fusionnent plus, et une passe de rapprochement qui ne tranche pas
     # laisse la main a la suivante plutot que de designer n'importe qui.
-    "version": "19.0.1.60.2",
+    # 1.60.3 : le rapprochement par REFERENCE retrouve enfin les lignes d'une
+    # affaire lotie. Il comparait soit des references brutes sans prefixe
+    # d'affaire (« F8.5 - TR7 »), soit la position de BASE prefixee
+    # (« A26-.../2_F8.5 ») — jamais ce que le connecteur ecrit vraiment,
+    # « A26-.../2_F8.5 - TR7 ». La passe ne pouvait donc pas aboutir, et tout
+    # retombait sur la designation : c'est la cause premiere de la fusion des
+    # sept lignes « E30 » de A26-03-01167/2.
+    "version": "19.0.1.60.3",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """

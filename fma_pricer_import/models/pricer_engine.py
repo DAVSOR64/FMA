@@ -1912,10 +1912,29 @@ class FmaPricerEngine(models.AbstractModel):
         if resolu:
             return resolu
 
-        # Reference posee par le connecteur : affaire + position de base.
+        # Reference posee par le connecteur : affaire + position.
+        #
+        # LES DEUX ECRITURES DE LA POSITION, PREFIXEES L'UNE ET L'AUTRE.
+        # Cette passe ne pouvait structurellement pas aboutir sur une affaire
+        # lotie. Les references brutes du pivot — « F8.5 - TR7 » — n'ont pas
+        # le prefixe d'affaire, et la seule version prefixee etait batie sur
+        # la position DE BASE, amputee du suffixe de lot : « A26-.../2_F8.5 ».
+        # Le connecteur, lui, nomme son article « A26-.../2_F8.5 - TR7 ».
+        # Aucun des deux candidats ne pouvait egaler ce code.
+        #
+        # Tout retombait donc sur la troisieme passe, celle de la DESIGNATION
+        # — et sur A26-03-01167/2, sept positions partagent « E30 ». Les sept
+        # lignes etaient rapprochees ensemble, puis fondues en une seule, les
+        # six autres supprimees. Le bug de destruction avait sa cause ici.
+        #
+        # On prefixe donc AUSSI les references completes. La position de base
+        # reste essayee : c'est elle qui vaut quand le connecteur n'a pas pose
+        # de suffixe de lot.
         refs = {r.strip().upper() for r in pivot_line.refs if r}
         position = getattr(pivot_line.menuiserie, "position", "")
         refs |= self._refs_position(order, project, position)
+        for reference in pivot_line.refs:
+            refs |= self._refs_position(order, project, reference)
         match = lines.filtered(
             lambda l: (l.product_id.default_code or "").strip().upper() in refs
         )
