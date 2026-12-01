@@ -147,7 +147,20 @@
     #     (mrp_capacity_planning 1.1.1), mais le chemin du cycle ne l'appelait
     #     nulle part : sans cet appel, la correction ne servait qu'aux
     #     replanifications.
-    "version": "19.0.1.118.1",
+    # 1.119.0 : l'atelier des OF porte la ligne — « LRE Chantier », « LRE
+    # Diffus ». _atelier_par_etiquette cherche d'abord le code
+    # « SITE-LIGNE », le site venant de la commande quand le fichier l'a dit
+    # et de l'etiquette sinon. Si ce code ne designe personne, on retombe mot
+    # pour mot sur la recherche d'avant : rien ne change tant que les six
+    # ateliers ne sont pas crees. Le lot porte aussi la ligne, en lecture
+    # seule, pour se filtrer et se grouper.
+    #
+    # A TRANCHER AVANT LA PROD : la capacite est rattachee a l'atelier. Les
+    # ressources affectees a « LRE » ne compteront ni pour « LRE Chantier »
+    # ni pour « LRE Diffus » — les tableaux de charge afficheront ces
+    # ateliers sans capacite tant qu'on ne les aura pas reparties, ou
+    # regroupe la charge par site.
+    "version": "19.0.1.119.0",
     "category": "Manufacturing",
     "summary": "Mise en lot des menuiseries : commerce (devis) -> production (OF debit + OF assemblage)",
     "description": """
@@ -182,6 +195,9 @@ Voir README.md pour le detail du parametrage.
         # (fma_atelier), fin macro forcee (mrp_capacity_planning).
         "custom",
         "fma_atelier",
+        # Porte fma_ligne_production et fma_site_production sur la commande,
+        # que l'affectation d'atelier et le lot lisent desormais.
+        "sqlite_connector",
         "mrp_capacity_planning",
         # Porte l'ecran d'ordonnancement que la vue ci-dessous etend.
         "fma_mrp_ordonnancement",
@@ -213,6 +229,7 @@ Voir README.md pour le detail du parametrage.
         "security/fma_lot_security.xml",
         "data/ir_sequence.xml",
         "data/product_data.xml",
+        "data/fma_atelier_ligne_data.xml",
         "views/fma_lot_fabrication_views.xml",
         "views/sale_order_views.xml",
         "views/mrp_production_views.xml",

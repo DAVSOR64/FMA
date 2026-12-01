@@ -11,6 +11,7 @@
                 <field name="partner_id"/>
                 <field name="date_planned_start"/>
                 <field name="menuiserie_qty" sum="Menuiseries"/>
+                <field name="fma_ligne_production" optional="show"/>
                 <field name="production_count" string="OF"/>
                 <field name="logikal_ref" optional="hide"/>
                 <field name="company_id" groups="base.group_multi_company" optional="hide"/>
@@ -241,6 +242,11 @@
                 <filter name="filter_progress" string="En production" domain="[('state', '=', 'progress')]"/>
                 <filter name="filter_done" string="Termine" domain="[('state', '=', 'done')]"/>
                 <separator/>
+                <filter name="filter_chantier" string="Ligne 1 - Chantier"
+                        domain="[('fma_ligne_production', '=', 'chantier')]"/>
+                <filter name="filter_diffus" string="Ligne 2 - Diffus"
+                        domain="[('fma_ligne_production', '=', 'diffus')]"/>
+                <separator/>
                 <filter name="filter_no_orders" string="Sans OF"
                         domain="[('production_ids', '=', False)]"/>
                 <separator/>
@@ -255,6 +261,9 @@
                             context="{'group_by': 'partner_id'}"/>
                     <filter name="group_date" string="Date planifiee" domain="[]"
                             context="{'group_by': 'date_planned_start:week'}"/>
+                    <filter name="group_ligne" string="Ligne de production"
+                            domain="[]"
+                            context="{'group_by': 'fma_ligne_production'}"/>
                 </group>
             </search>
         </field>

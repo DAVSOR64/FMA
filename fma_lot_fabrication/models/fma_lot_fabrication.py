@@ -2356,6 +2356,45 @@ class FmaLotFabrication(models.Model):
                     return nom
         return ""
 
+    fma_ligne_production = fields.Selection(
+        [
+            ("chantier", "Ligne 1 - Chantier"),
+            ("diffus", "Ligne 2 - Diffus"),
+        ],
+        string="Ligne de production",
+        compute="_compute_fma_ligne_production",
+        store=True,
+        readonly=True,
+        index=True,
+        help="Reprise de la commande du lot. Elle se change sur la "
+        "commande, jamais ici.",
+    )
+
+    @api.depends("line_ids.order_id.fma_ligne_production")
+    def _compute_fma_ligne_production(self):
+        """La ligne de la PREMIERE commande du lot.
+
+        On depend de ``line_ids.order_id`` et non de ``sale_order_ids`` :
+        ce dernier est un calcul NON STOCKE, et Odoo ne sait pas chercher
+        les lots d'une commande au travers — il leve « Cannot convert ... to
+        SQL ». Le chemin par les lignes mene a la meme commande, et il est
+        cherchable.
+
+        Diffus par defaut, comme sur la commande : un lot sans commande ne
+        peut pas etre du Chantier, qui se declare.
+
+        PAS DE GARDE ``"fma_ligne_production" in commande._fields`` ICI.
+        sqlite_connector est une dependance declaree, le champ existe donc
+        toujours. Et surtout, cette garde MENT pendant une mise a jour :
+        elle rendrait « diffus » pour tout le monde, et ce calcul etant
+        STOCKE, la valeur fausse resterait en base sans que rien ne le dise.
+        """
+        for lot in self:
+            commande = lot.line_ids.order_id.sorted("id")[:1]
+            lot.fma_ligne_production = (
+                commande.fma_ligne_production if commande else False
+            ) or "diffus"
+
     def _atelier_par_etiquette(self):
         """L'atelier que l'etiquette de la commande designe.
 
@@ -2375,6 +2414,33 @@ class FmaLotFabrication(models.Model):
         self.ensure_one()
         Atelier = self.env["fma.atelier"]
         reperes = NOM_ATELIER_PAR_ETIQUETTE.get(self._etiquette_commerciale())
+
+        # L'ATELIER PORTE DESORMAIS LA LIGNE : « LRE Chantier », « LRE
+        # Diffus ». C'est par lui que l'atelier voit a quelle ligne un ordre
+        # appartient, et c'est aussi par lui que passent la capacite et les
+        # exports — rien d'autre n'a besoin de changer.
+        #
+        # Le SITE vient de la commande quand le fichier l'a dit
+        # (fma_site_production), sinon de l'etiquette commerciale comme
+        # depuis toujours. La LIGNE vient de la commande, Diffus par defaut.
+        #
+        # RIEN NE CHANGE TANT QUE LES SIX ATELIERS N'EXISTENT PAS : si le
+        # code « SITE-LIGNE » ne designe personne, on retombe mot pour mot
+        # sur la recherche d'avant. C'est ce qui permet de livrer le code
+        # avant que le referentiel ne soit pret.
+        commande = self.sale_order_ids.sorted("id")[:1]
+        site = commande.fma_site_production if commande else False
+        if not site and reperes:
+            site = reperes[0]
+        ligne = (
+            commande.fma_ligne_production if commande else False) or "diffus"
+        if site:
+            precis = Atelier.search(
+                [("code", "=ilike", "%s-%s" % (site, ligne.upper())),
+                 ("company_id", "in", (False, self.company_id.id))], limit=1)
+            if precis:
+                return precis
+
         if not reperes:
             return Atelier
         code, nom = reperes

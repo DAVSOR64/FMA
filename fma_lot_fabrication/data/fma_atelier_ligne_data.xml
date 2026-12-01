@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Les six ateliers « site + ligne ».
+
+    noupdate : une fois crees, ils appartiennent au client. Renommer « LRE
+    Chantier » ou lui poser un calendrier ne doit pas etre efface a la
+    prochaine mise a jour du module.
+
+    Le CODE fait foi, pas le nom : c'est sur lui que _atelier_par_etiquette
+    cherche, et la contrainte d'unicite porte sur (code, societe).
+
+    Le calendrier n'est pas pose ici : il est recopie depuis l'atelier de
+    site existant par la migration 19.0.1.119.0, qui seule peut aller le
+    lire en base.
+-->
+<odoo noupdate="1">
+
+    <record id="fma_atelier_lre_chantier" model="fma.atelier">
+        <field name="name">LRE Chantier</field>
+        <field name="code">LRE-CHANTIER</field>
+        <field name="sequence">110</field>
+    </record>
+
+    <record id="fma_atelier_lre_diffus" model="fma.atelier">
+        <field name="name">LRE Diffus</field>
+        <field name="code">LRE-DIFFUS</field>
+        <field name="sequence">120</field>
+    </record>
+
+    <record id="fma_atelier_cbm_chantier" model="fma.atelier">
+        <field name="name">CBM Chantier</field>
+        <field name="code">CBM-CHANTIER</field>
+        <field name="sequence">130</field>
+    </record>
+
+    <record id="fma_atelier_cbm_diffus" model="fma.atelier">
+        <field name="name">CBM Diffus</field>
+        <field name="code">CBM-DIFFUS</field>
+        <field name="sequence">140</field>
+    </record>
+
+    <record id="fma_atelier_rem_chantier" model="fma.atelier">
+        <field name="name">REM Chantier</field>
+        <field name="code">REM-CHANTIER</field>
+        <field name="sequence">150</field>
+    </record>
+
+    <record id="fma_atelier_rem_diffus" model="fma.atelier">
+        <field name="name">REM Diffus</field>
+        <field name="code">REM-DIFFUS</field>
+        <field name="sequence">160</field>
+    </record>
+
+</odoo>
