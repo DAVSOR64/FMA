@@ -70,7 +70,16 @@
     # (`address` vide) mais est desormais journalisee. L'ecriture sur la
     # commande ne pose jamais de valeur vide : un fichier sans
     # REPORTVARIABLES laisse la ligne inchangee.
-    "version": "19.0.1.23.0",
+    # 1.24.0 : nouvel encodage de UserInteger2, arrete le 30/11/2026, et le
+    # SITE de production est garde sur la commande. La table n'est pas
+    # reguliere -- 0 LRE/Diffus, 1 CBM/Chantier, 2 REM/Chantier, 3
+    # LRE/Chantier, 4 CBM/Diffus, 5 REM/Diffus -- et un test la garde valeur
+    # par valeur. Consequence connue : les fichiers CBM (1) et REM (2)
+    # existants seront lus en Chantier s'ils sont reimportes ; l'historique
+    # n'est pas repris (decision du 29/11/2026). Le nouveau champ
+    # fma_site_production n'a PAS de defaut : en l'absence du fichier, c'est
+    # l'etiquette commerciale qui dit le site, comme avant.
+    "version": "19.0.1.24.0",
     "description": """
 
     """,

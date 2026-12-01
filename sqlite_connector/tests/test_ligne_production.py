@@ -11,13 +11,16 @@ from odoo.addons.sqlite_connector.models.ligne_production import (
 class TestLigneProduction(TransactionCase):
 
     def test_les_six_valeurs_connues(self):
-        """0, 1, 2 restent le Chantier ; 3, 4, 5 sont les memes sites en
-        Diffus. C'est tout le chantier « Ligne 1 / Ligne 2 » en six lignes."""
+        """La table arretee le 30/11/2026, valeur par valeur.
+
+        ELLE N'EST PAS REGULIERE : ce n'est pas « 0/1/2 Chantier puis 3/4/5
+        Diffus ». Ce test est la pour qu'on ne la « simplifie » pas un jour
+        de bonne foi."""
         attendu = {
-            "0": ("LRE", "chantier"),
+            "0": ("LRE", "diffus"),
             "1": ("CBM", "chantier"),
             "2": ("REM", "chantier"),
-            "3": ("LRE", "diffus"),
+            "3": ("LRE", "chantier"),
             "4": ("CBM", "diffus"),
             "5": ("REM", "diffus"),
         }

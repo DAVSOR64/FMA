@@ -529,6 +529,7 @@ class SqliteConnector(models.Model):
         address = ''
 
         ligne_production = ''
+        site_production = ''
         resultBP=cursor.execute("select subNode, FieldName, SValue from REPORTVARIABLES")
         for row in resultBP :
           if (row[0] == 'UserVars') and (row[1] == 'UserInteger2') :
@@ -546,6 +547,8 @@ class SqliteConnector(models.Model):
             address = site
             if ligne_lue :
                 ligne_production = ligne_lue
+            if site :
+                site_production = site
             if not site :
                 # Comportement inchange — `address` reste vide — mais on le
                 # DIT : une valeur hors table est une saisie de travers dans
@@ -1652,6 +1655,8 @@ class SqliteConnector(models.Model):
                 address = site
                 if ligne_lue :
                     ligne_production = ligne_lue
+                if site :
+                    site_production = site
 
 
         PourRem = 0
@@ -1778,6 +1783,11 @@ class SqliteConnector(models.Model):
                 if (sale_order and ligne_production
                         and sale_order.fma_ligne_production != ligne_production):
                     sale_order.fma_ligne_production = ligne_production
+                # Le SITE suit la meme regle que la ligne : il sort de la
+                # meme variable du fichier, et un vide ne s'ecrit jamais.
+                if (sale_order and site_production
+                        and sale_order.fma_site_production != site_production):
+                    sale_order.fma_site_production = site_production
                 ana_acc = self.env['account.analytic.account'].search([('name', 'ilike', projet)], limit=1)
                 
                 if sale_order:

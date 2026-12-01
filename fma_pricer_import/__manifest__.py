@@ -151,7 +151,12 @@
     # et non recopiee — deux lecteurs du meme fichier ne doivent pas pouvoir
     # conclure l'inverse l'un de l'autre. Jamais de valeur vide ecrite :
     # TechDesign ne porte pas cette notion et laisse la ligne inchangee.
-    "version": "19.0.1.61.0",
+    # 1.62.0 : le pivot rend le SITE en plus de la ligne — _ligne devient
+    # _site_et_ligne — et le moteur le pose sur la commande, selon la meme
+    # regle : jamais de valeur vide, et seulement si elle change. A ne pas
+    # confondre avec Quotation.site (« FMA » / « F2M »), qui departage les
+    # postes de charge homonymes et ne bouge pas.
+    "version": "19.0.1.62.0",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """

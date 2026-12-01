@@ -242,6 +242,19 @@ class FmaPricerEngine(models.AbstractModel):
                 "Import pricer : ligne de production « %s ».",
                 libelles.get(quotation.ligne, quotation.ligne),
             ))
+        # LE SITE DE PRODUCTION, meme regle et meme source. Il ne remplace
+        # pas `quotation.site` (FMA / F2M), qui departage les postes de
+        # charge homonymes : ce sont deux notions differentes tirees de deux
+        # endroits differents du fichier.
+        if (quotation.site_production
+                and order.fma_site_production != quotation.site_production):
+            order.fma_site_production = quotation.site_production
+            sites = dict(order._fields["fma_site_production"].selection)
+            order.message_post(body=_(
+                "Import pricer : site de production « %s ».",
+                sites.get(quotation.site_production,
+                          quotation.site_production),
+            ))
 
         self._check_offer_matches(order, quotation)
         self._check_bars_usable(order, quotation)

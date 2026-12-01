@@ -251,8 +251,8 @@ def _site(con):
     return (row[0] or "").strip() if row else ""
 
 
-def _ligne(con):
-    """Ligne de production de l'affaire : « chantier », « diffus », ou vide.
+def _site_et_ligne(con):
+    """``(site, ligne)`` de production : (« LRE », « chantier »), ou deux vides.
 
     Meme variable que le site de fabrication — ``UserInteger2`` sous le noeud
     « UserVars » — et meme table de decodage que le connecteur historique. Les
@@ -273,11 +273,10 @@ def _ligne(con):
             " limit 1"
         ).fetchone()
     except Exception:
-        return ""
+        return ("", "")
     if not row:
-        return ""
-    _site_lu, ligne = decoder_user_integer2(row[0])
-    return ligne
+        return ("", "")
+    return decoder_user_integer2(row[0])
 
 
 def _profils_connus(con):
@@ -446,7 +445,7 @@ def _parse(con, source, site_defaut=""):
     # de charge homonymes : il choisit la TABLE DES TEMPS. Lire une affaire
     # F2M avec la table FMA lui fabrique un vitrage qu'elle n'a pas.
     quo.site = _site(con) or (site_defaut or "")
-    quo.ligne = _ligne(con)
+    quo.site_production, quo.ligne = _site_et_ligne(con)
 
     suppliers = _suppliers(con)
 

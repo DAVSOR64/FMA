@@ -302,6 +302,11 @@ class Quotation:
     #: Site qui a chiffre — « FMA » ou « F2M ». Il departage les postes de
     #: charge homonymes des deux ateliers (« Debit FMA » / « Debit F2M »).
     site: str = ""
+    #: Site de production de l'affaire — « LRE », « CBM », « REM », ou vide.
+    #: Lu dans la meme variable que la ligne. A NE PAS CONFONDRE avec
+    #: ``site`` ci-dessus, qui vaut « FMA » ou « F2M » et ne sert qu'a
+    #: departager les postes de charge homonymes des deux ateliers.
+    site_production: str = ""
     #: Ligne de production de l'affaire — « chantier », « diffus », ou vide.
     #: Lue dans UserInteger2, la meme variable que le site de fabrication :
     #: 0/1/2 pour les trois sites en Chantier, 3/4/5 pour les memes en
