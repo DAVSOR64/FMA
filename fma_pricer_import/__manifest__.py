@@ -121,7 +121,18 @@
     # « vous avez loti 14.0 unites alors que la commande n'en porte que
     # 2.0 »). Le regroupement est desormais signale dans le fil de la
     # commande, sans bloquer.
-    "version": "19.0.1.60.1",
+    # 1.60.2 : un import ne supprime plus de lignes de devis qu'il n'a pas
+    # formellement identifiees comme des doublons du MEME article.
+    # _merge_duplicates detruisait des lignes sur la foi du rapprochement par
+    # DESIGNATION : sur A26-03-01167/2, sept positions distinctes — F8, F8.1
+    # a F8.5, F10 — partagent la designation « E30 », et six lignes ont ete
+    # effacees au profit de la septieme, qui a herite de leur quantite
+    # (7 x 2 = 14). La contrainte de quantite annulait la transaction
+    # jusqu'au 01/12/2026 et masquait donc le degat ; en la levant, la
+    # destruction est allee au bout. Deux articles differents ne se
+    # fusionnent plus, et une passe de rapprochement qui ne tranche pas
+    # laisse la main a la suivante plutot que de designer n'importe qui.
+    "version": "19.0.1.60.2",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """

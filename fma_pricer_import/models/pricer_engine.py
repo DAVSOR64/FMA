@@ -1900,11 +1900,17 @@ class FmaPricerEngine(models.AbstractModel):
         """
         lines = order.order_line.filtered(lambda l: not l.display_type and l.product_id)
 
+        # UNE PASSE QUI NE TRANCHE PAS LAISSE LA MAIN A LA SUIVANTE.
+        # _merge_duplicates rend desormais un jeu vide quand les lignes
+        # rapprochees portent des articles differents : ce n'est pas un
+        # rapprochement, c'est une ambiguite. On ne s'arrete donc plus sur
+        # « il y a eu des candidates », mais sur « une ligne a ete designee ».
         match = lines.filtered(
             lambda l: l.product_id.product_tmpl_id.pricer_signature == key
         )
-        if match:
-            return self._merge_duplicates(match)
+        resolu = self._merge_duplicates(match) if match else match
+        if resolu:
+            return resolu
 
         # Reference posee par le connecteur : affaire + position de base.
         refs = {r.strip().upper() for r in pivot_line.refs if r}
@@ -1913,16 +1919,18 @@ class FmaPricerEngine(models.AbstractModel):
         match = lines.filtered(
             lambda l: (l.product_id.default_code or "").strip().upper() in refs
         )
-        if match:
-            return self._merge_duplicates(match)
+        resolu = self._merge_duplicates(match) if match else match
+        if resolu:
+            return resolu
 
         wanted = (pivot_line.description or "").strip().upper()
         if wanted:
             match = lines.filtered(
                 lambda l: (l.product_id.name or "").strip().upper() == wanted
             )
-            if match:
-                return self._merge_duplicates(match)
+            resolu = self._merge_duplicates(match) if match else match
+            if resolu:
+                return resolu
         return self.env["sale.order.line"]
 
     def _refs_position(self, order, project, position):
@@ -1967,6 +1975,38 @@ class FmaPricerEngine(models.AbstractModel):
         """
         if len(lines) == 1:
             return lines
+
+        # DEUX ARTICLES DIFFERENTS NE SE FUSIONNENT PAS, ET SURTOUT NE SE
+        # SUPPRIMENT PAS. Cette methode detruit des lignes de devis : elle ne
+        # peut le faire que sur des doublons averes, c'est-a-dire le MEME
+        # article depose plusieurs fois par des imports successifs. Le code ne
+        # le verifiait pas, alors que sa docstring l'affirme depuis toujours.
+        #
+        # Le rapprochement par DESIGNATION (troisieme passe de
+        # _find_sale_line) rend toutes les lignes dont le nom d'article
+        # coincide. Sur A26-03-01167/2, quatorze chassis de cotes et de
+        # reperes differents partagent la designation « E30 » : les quatorze
+        # lignes etaient fondues en une, et treize etaient effacees.
+        #
+        # Jusqu'au 01/12/2026 la contrainte « quantite lotie <= quantite
+        # commandee » faisait echouer l'import et annulait la transaction,
+        # suppressions comprises. Ce n'etait pas une panne, c'etait un
+        # garde-fou involontaire. En le levant, la destruction est allee au
+        # bout — d'ou cette garde, explicite cette fois.
+        #
+        # On rend un jeu VIDE et non la premiere ligne : l'appelant doit
+        # conclure « aucune ligne trouvee », et la menuiserie remonter en
+        # manque sur le lot. Un manque se voit et se corrige ; un
+        # rapprochement faux, non.
+        if len(lines.product_id) > 1:
+            _logger.warning(
+                "Rapprochement refuse : %s lignes de devis portent %s "
+                "articles differents (%s). Aucune n'est supprimee.",
+                len(lines), len(lines.product_id),
+                ", ".join(lines.product_id.mapped("default_code")),
+            )
+            return self.env["sale.order.line"]
+
         # On conserve la ligne deja affectee a un lot : ``sale_line_id`` est en
         # ``ondelete="restrict"``, supprimer celle-la ferait echouer l'import.
         allocated = self.env["fma.lot.fabrication.line"].search(
