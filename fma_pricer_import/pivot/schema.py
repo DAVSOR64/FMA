@@ -317,6 +317,12 @@ class Quotation:
     #: une barre porte des coupes de plusieurs lots : les barres du fichier ne
     #: sont alors exploitables ni en achat ni en production.
     bars_per_lot: bool = True
+    #: Barres dont les coupes relevent de PLUSIEURS lots (phases). Elles ne
+    #: sont rattachees a aucun lot : en Diffus, le fichier est alors refuse
+    #: (``bars_per_lot`` faux). Une affaire CHANTIER, elle, reunit toutes ses
+    #: phases en un seul lot : ces barres y redeviennent exploitables, et
+    #: c'est la que le moteur les reprend (cf. pivot/fusion.py).
+    bars_partagees: list = field(default_factory=list)  # [Bar]
     #: Conditionnement d'achat par reference, en millimetres : ce qu'UNE unite
     #: d'achat contient de longueur. « PUSize » dans le fichier.
     #:
@@ -380,6 +386,7 @@ class Quotation:
                 self.purchases.append(achat)
         self.warnings.extend(other.warnings)
         self.bars_per_lot = self.bars_per_lot and other.bars_per_lot
+        self.bars_partagees.extend(other.bars_partagees or [])
         # Les conditionnements sont une propriete de l'ARTICLE, pas du lot :
         # ils se cumulent sans se remplacer, et un second fichier complete ce
         # que le premier ne portait pas.

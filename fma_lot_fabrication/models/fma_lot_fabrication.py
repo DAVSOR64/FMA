@@ -1314,9 +1314,14 @@ class FmaLotFabrication(models.Model):
     # ------------------------------------------------------------------
     # Contraintes
     # ------------------------------------------------------------------
-    @api.constrains("line_ids", "company_id")
+    @api.constrains("line_ids", "company_id", "fma_ligne_production")
     def _check_max_menuiserie(self):
         for lot in self:
+            # Ligne Chantier : l'affaire tient en un seul lot, quelle que soit
+            # sa taille. Le plafond est une contrainte d'optimisation de debit
+            # du Diffus, pas du Chantier.
+            if lot.fma_ligne_production == "chantier":
+                continue
             maximum = lot.company_id.fma_lot_max_menuiserie
             if not maximum:
                 continue

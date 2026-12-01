@@ -30,7 +30,7 @@ from odoo.addons.sqlite_connector.ref_logikal import (
     ref_logikal,
 )
 
-from ..pivot import logikal, techdesign, techdesign_order
+from ..pivot import fusion, logikal, techdesign, techdesign_order
 
 _logger = logging.getLogger(__name__)
 
@@ -256,6 +256,12 @@ class FmaPricerEngine(models.AbstractModel):
                           quotation.site_production),
             ))
 
+        # CHANTIER : UN SEUL LOT POUR L'AFFAIRE. Avant les controles, parce
+        # que la reunion des phases rend exploitables les barres partagees
+        # entre elles, que _check_bars_usable refuserait sinon. La ligne vient
+        # d'etre posee sur la commande juste au-dessus.
+        if order.fma_ligne_production == "chantier":
+            self._reunir_lots_chantier(order, quotation)
         self._check_offer_matches(order, quotation)
         self._check_bars_usable(order, quotation)
 
@@ -452,6 +458,66 @@ class FmaPricerEngine(models.AbstractModel):
     # ------------------------------------------------------------------
     # Controles
     # ------------------------------------------------------------------
+    def _reunir_lots_chantier(self, order, quotation):
+        """Reunit les phases du fichier en un seul lot : celui de l'affaire.
+
+        La ligne Chantier fabrique une affaire d'un bloc — un OF de debit et un
+        OF d'assemblage —, donc un lot. Seules les phases qui fabriquent sont
+        reunies ; les lots fictifs (eco-contribution, transport) restent a part
+        et sont ecartes plus loin comme avant.
+
+        La cle du lot ne depend PAS du fichier : « <commande>-CHANTIER ». Un
+        reimport retrouve ainsi le meme lot, quelle que soit la phase que
+        LOGIKAL a nommee cette fois. Une affaire deja lotie autrement — en
+        Diffus, en plusieurs lots — n'est pas reprise en silence : on refuse,
+        et c'est au bureau d'etudes d'annuler ces lots.
+        """
+        fabriques = [
+            lot for lot in quotation.lots
+            if any(m.is_manufactured for m in lot.menuiseries)
+        ]
+        autres = [lot for lot in quotation.lots if lot not in fabriques]
+        cle = "%s-CHANTIER" % (order.name or "")
+
+        existants = self.env["fma.lot.fabrication.line"].search(
+            [("order_id", "=", order.id)]
+        ).lot_id.filtered(
+            lambda l: l.state != "cancel" and l.pricer_lot_key != cle
+        )
+        if existants:
+            raise UserError(_(
+                "L'affaire %(commande)s est en ligne Chantier, mais elle est "
+                "deja lotie en %(nb)s lot(s) : %(lots)s.\n\n"
+                "En Chantier, l'affaire tient en un seul lot. Annulez ces "
+                "lots avant de reimporter.",
+                commande=order.name,
+                nb=len(existants),
+                lots=", ".join(existants.mapped("display_name")),
+            ))
+
+        if not fabriques:
+            return
+        ref = fabriques[0].ref if len(fabriques) == 1 else (order.name or "")
+        unique = fusion.fusionner_lots(
+            fabriques, ref, cle, quotation.bars_partagees)
+        quotation.lots = [unique] + autres
+        if quotation.bars_partagees or len(fabriques) > 1:
+            # Les barres partagees entre phases appartiennent toutes au lot
+            # unique : l'optimisation est exploitable telle quelle.
+            quotation.bars_per_lot = True
+            # L'avertissement « optimisation faite au niveau affaire » n'a
+            # plus d'objet : c'est precisement le cas d'une affaire Chantier.
+            quotation.warnings = [
+                w for w in quotation.warnings
+                if not w.startswith("Optimisation faite au niveau affaire")
+            ]
+            order.message_post(body=_(
+                "Import pricer (Chantier) : %(nb)s phase(s) reunie(s) en un "
+                "seul lot, %(barres)s barre(s) partagee(s) reprise(s).",
+                nb=len(fabriques),
+                barres=len(quotation.bars_partagees),
+            ))
+
     def _check_offer_matches(self, order, quotation):
         """Refuse un fichier chiffre pour un autre devis.
 

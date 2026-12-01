@@ -156,7 +156,12 @@
     # regle : jamais de valeur vide, et seulement si elle change. A ne pas
     # confondre avec Quotation.site (« FMA » / « F2M »), qui departage les
     # postes de charge homonymes et ne bouge pas.
-    "version": "19.0.1.62.0",
+    # 1.63.0 : ligne Chantier, un seul lot par affaire. Les phases du fichier
+    # sont reunies avant toute ecriture (pivot/fusion.py), sous la cle
+    # « <commande>-CHANTIER », et les barres partagees entre phases y sont
+    # reprises au lieu de faire refuser le fichier. Une affaire deja lotie
+    # autrement est refusee : annuler ses lots d'abord. Diffus inchange.
+    "version": "19.0.1.63.0",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """

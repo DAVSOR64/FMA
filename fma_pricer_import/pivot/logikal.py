@@ -757,17 +757,24 @@ def _attach_bars(con, quo, lots, suppliers, profils=frozenset()):
         if profils and (code or "").strip() not in profils:
             continue
         phases = bar_phases.get(bar_id) or set()
-        if len(phases) != 1:
-            # Barre non rattachable (saisie manuelle, longueur speciale) ou
-            # partagee : on ne l'affecte a aucun lot.
-            if not phases:
-                orphans += 1
-            continue
-        lot = lots.get(next(iter(phases)))
-        if lot is None:
+        if not phases:
+            # Barre non rattachable (saisie manuelle, longueur speciale) : on
+            # ne l'affecte a aucun lot.
             orphans += 1
             continue
-        lot.bars.append(
+        if len(phases) == 1:
+            lot = lots.get(next(iter(phases)))
+            if lot is None:
+                orphans += 1
+                continue
+            destination = lot.bars
+        else:
+            # Barre PARTAGEE entre phases : aucun lot ne la porte, mais on la
+            # garde de cote. Une affaire Chantier reunit ses phases en un seul
+            # lot et la reprend ; en Diffus, bars_per_lot fait refuser le
+            # fichier comme avant.
+            destination = quo.bars_partagees
+        destination.append(
             Bar(
                 code=(code or "").strip(),
                 ref_fichier=(ref_fichier or "").strip(),
