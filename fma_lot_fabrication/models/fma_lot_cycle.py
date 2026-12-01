@@ -550,6 +550,15 @@ class FmaLotFabrication(models.Model):
         pour cette raison : _update_mo_dates_from_macro saurait le relire sur
         les OT, mais elles ne sont pas encore ecrites.
         """
+        # AVANT TOUTE ECRITURE : remettre les operations dans l'ordre reel.
+        # Odoo reporte sur l'OF la date de son PREMIER ordre de travail au
+        # sens du champ natif `sequence`, reste dans l'ordre de creation de
+        # la gamme. Resequencer ici fait que ce premier est bien le plus
+        # tot ; sinon l'ecriture des operations, juste apres, ecrase la date
+        # de debut que nous venons de poser.
+        if hasattr(ordre, "_resequence_workorders_from_workcenter_code"):
+            ordre._resequence_workorders_from_workcenter_code()
+
         debuts = [p["debut"] for p in plages]
         fins = [p["fin"] for p in plages]
 

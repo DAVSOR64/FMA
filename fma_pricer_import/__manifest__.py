@@ -111,6 +111,39 @@
     # atelier. Le connecteur l'imposait, le pivot lisait Info2 sans
     # distinction -- deux lecteurs du meme fichier qui pouvaient conclure
     # l'inverse l'un de l'autre sur le meme panneau.
+    # 1.60.1 : la quantite d'une ligne de commande est la somme de TOUTES
+    # les empreintes qui y tombent. _find_sale_line rapproche aussi par
+    # reference de position et par designation : deux menuiseries de
+    # definition differente sous le meme repere trouvent la meme ligne, et
+    # _set_quantities ecrivait sa quantite une fois par empreinte — la
+    # derniere gagnait. _sync_lot_lines, qui regroupe par ligne, affectait la
+    # somme, et la contrainte bloquait l'import entier (A26-03-01167/2 :
+    # « vous avez loti 14.0 unites alors que la commande n'en porte que
+    # 2.0 »). Le regroupement est desormais signale dans le fil de la
+    # commande, sans bloquer.
+    # 1.60.2 : un import ne supprime plus de lignes de devis qu'il n'a pas
+    # formellement identifiees comme des doublons du MEME article.
+    # _merge_duplicates detruisait des lignes sur la foi du rapprochement par
+    # DESIGNATION : sur A26-03-01167/2, sept positions distinctes — F8, F8.1
+    # a F8.5, F10 — partagent la designation « E30 », et six lignes ont ete
+    # effacees au profit de la septieme, qui a herite de leur quantite
+    # (7 x 2 = 14). La contrainte de quantite annulait la transaction
+    # jusqu'au 01/12/2026 et masquait donc le degat ; en la levant, la
+    # destruction est allee au bout. Deux articles differents ne se
+    # fusionnent plus, et une passe de rapprochement qui ne tranche pas
+    # laisse la main a la suivante plutot que de designer n'importe qui.
+    # 1.60.3 : le rapprochement par REFERENCE retrouve enfin les lignes d'une
+    # affaire lotie. Il comparait soit des references brutes sans prefixe
+    # d'affaire (« F8.5 - TR7 »), soit la position de BASE prefixee
+    # (« A26-.../2_F8.5 ») — jamais ce que le connecteur ecrit vraiment,
+    # « A26-.../2_F8.5 - TR7 ». La passe ne pouvait donc pas aboutir, et tout
+    # retombait sur la designation : c'est la cause premiere de la fusion des
+    # sept lignes « E30 » de A26-03-01167/2.
+    # 1.60.4 : la tranche se lit dans le NOM du devis. _refs_position coupait
+    # « A26-03-01167/2 » apres l'affaire puis recomposait la tranche depuis
+    # x_tranche -- qui vaut 0 sur cette commande, alors que son nom dit « /2 ».
+    # On rebatissait « A26-03-01167/0_F8.5 - TR7 » quand l'article s'appelle
+    # « A26-03-01167/2_F8.5 - TR7 ». Le nom est desormais essaye tel quel.
     # 1.61.0 : le pivot lit la LIGNE DE PRODUCTION dans UserInteger2 et la
     # pose sur la commande. C'est l'import Pricer qui cree les lots : sans
     # cette lecture, il ne saurait pas distinguer une affaire Chantier d'une
