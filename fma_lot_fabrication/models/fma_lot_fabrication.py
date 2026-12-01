@@ -1476,13 +1476,21 @@ class FmaLotFabrication(models.Model):
             lot._rattacher_achats()
             lot._fusionner_achats_du_lot()
 
-            # Apres la confirmation, avant le chainage : la scission cree des
-            # ordres que la planification doit ensuite dater.
-            lot._scinder_assemblages_par_serie()
-            # Apres la scission seulement : elle recopie le texte de la ligne
-            # sur chaque exemplaire, et c'est la quantite de l'ordre qui fait
-            # foi une fois les ordres definitifs.
-            lot._poser_complexite_assemblages()
+            if lot._est_chantier():
+                # LIGNE CHANTIER : pas de scission par numero de serie. Les
+                # ordres par menuiserie sont vides dans UN ordre d'assemblage
+                # d'affaire, qui porte les numeros en co-produits et sa propre
+                # complexite (cf. fma_lot_chantier.py). Meme place que la
+                # scission : apres la confirmation, avant le chainage.
+                lot._absorber_assemblages_chantier()
+            else:
+                # Apres la confirmation, avant le chainage : la scission cree
+                # des ordres que la planification doit ensuite dater.
+                lot._scinder_assemblages_par_serie()
+                # Apres la scission seulement : elle recopie le texte de la
+                # ligne sur chaque exemplaire, et c'est la quantite de l'ordre
+                # qui fait foi une fois les ordres definitifs.
+                lot._poser_complexite_assemblages()
 
             lot._planifier_lot()
             # Apres la planification seulement : c'est elle qui pose les dates de

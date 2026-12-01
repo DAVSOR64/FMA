@@ -32,6 +32,14 @@
                              repere : on dit ici ce que le debit couvre. -->
                         <field name="fma_contenu_debit"
                                invisible="lot_production_type != 'debit'"/>
+                        <!-- Ligne Chantier : l'OF unique de l'affaire et les
+                             numeros de ses menuiseries, sortis en
+                             co-produits. -->
+                        <field name="fma_of_affaire"
+                               invisible="not fma_of_affaire"/>
+                        <field name="fma_series_menuiserie_ids"
+                               widget="many2many_tags"
+                               invisible="not fma_of_affaire"/>
                     </group>
                     <group string="Planification FMA" name="fma_of_planification">
                         <field name="macro_forced_end" string="Fin de fab"/>
@@ -58,6 +66,7 @@
         <field name="arch" type="xml">
             <field name="name" position="after">
                 <field name="lot_fabrication_id" optional="show"/>
+                <field name="fma_of_affaire" optional="hide"/>
                 <field name="lot_production_type" optional="show" widget="badge"/>
             </field>
         </field>
