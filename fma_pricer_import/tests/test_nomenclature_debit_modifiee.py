@@ -1,0 +1,168 @@
+# -*- coding: utf-8 -*-
+"""Nomenclature de debit modifiee apres l'import : alerte, reprise, blocage.
+
+CE QUE CES TESTS GARDENT. L'OF de debit ne lit pas les nomenclatures
+« -DEB » : il consomme les barres du besoin matiere. Une nomenclature
+corrigee apres l'import ne change donc rien, et c'est ce silence qui a
+coute l'affaire A26-08-03472.
+
+CE QU'ILS NE FONT PAS, ET POURQUOI. Ils ne lancent pas « Generer les OF »
+jusqu'au bout. Cette action a besoin des entrepots, des types d'operation
+et des ateliers FMA tels qu'ils sont configures chez le client ; un test
+qui les recreerait mesurerait surtout sa propre mise en scene. On verifie
+donc le GARDE — _nomenclatures_debit_modifiees, qui decide — et le refus
+effectif par UserError. Le passage complet se controle sur la staging.
+"""
+from datetime import timedelta
+
+from odoo import fields
+from odoo.exceptions import UserError
+from odoo.tests import TransactionCase, tagged
+
+
+@tagged("post_install", "-at_install")
+class TestNomenclatureDebitModifiee(TransactionCase):
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        Product = cls.env["product.product"]
+        cls.metre = cls.env.ref("uom.product_uom_meter")
+
+        cls.profile = Product.create({
+            "name": "Profile TEST 6m",
+            "default_code": "TEST-PROF",
+            "uom_id": cls.metre.id,
+        })
+        cls.autre_profile = Product.create({
+            "name": "Profile TEST bis",
+            "default_code": "TEST-PROF-2",
+            "uom_id": cls.metre.id,
+        })
+
+        cls.menuiserie = Product.create({"name": "Menuiserie TEST"})
+        cls.ensemble = Product.create({"name": "Debit - Menuiserie TEST"})
+
+        # La nomenclature « -DEB » : 10 m de profile pour UN ensemble.
+        cls.bom = cls.env["mrp.bom"].create({
+            "product_tmpl_id": cls.ensemble.product_tmpl_id.id,
+            "product_qty": 1.0,
+            "type": "normal",
+            "bom_line_ids": [(0, 0, {
+                "product_id": cls.profile.id,
+                "product_qty": 10.0,
+                "product_uom_id": cls.metre.id,
+            })],
+        })
+
+        partner = cls.env["res.partner"].create({"name": "Client TEST"})
+        cls.commande = cls.env["sale.order"].create({
+            "partner_id": partner.id,
+            "order_line": [(0, 0, {
+                "product_id": cls.menuiserie.id,
+                "product_uom_qty": 2.0,
+            })],
+        })
+
+        cls.lot = cls.env["fma.lot.fabrication"].create({
+            "line_ids": [(0, 0, {
+                "sale_line_id": cls.commande.order_line[0].id,
+                "product_qty": 2.0,
+                "product_debit_id": cls.ensemble.id,
+            })],
+            "material_line_ids": [(0, 0, {
+                "product_id": cls.profile.id,
+                "product_qty": 4.0,
+                "product_uom_id": cls.metre.id,
+                "bar_length": 6.5,
+                # 2 menuiseries x 10 m : ce que le plan de coupe a mesure.
+                "debit_length": 20.0,
+            })],
+        })
+        cls._dater(cls.lot)
+
+    @classmethod
+    def _dater(cls, lot, minutes=30):
+        """Pose le besoin matiere dans le passe, hors de la marge de 2 min."""
+        lot.date_besoin_matiere = fields.Datetime.now() - timedelta(
+            minutes=minutes)
+
+    def _ligne_matiere(self, produit):
+        return self.lot.material_line_ids.filtered(
+            lambda l: l.product_id == produit)
+
+    # ------------------------------------------------------------------
+    def test_sans_modification_rien_ne_bloque(self):
+        """Le besoin matiere est a jour : aucune alerte, aucun blocage."""
+        self.assertEqual(self.lot._nomenclatures_debit_modifiees(), {})
+        self.assertFalse(self.lot.debit_bom_modifiee)
+
+    def test_modification_detectee_et_generation_bloquee(self):
+        """7 m ajoutes a la nomenclature : l'alerte sort, le bouton refuse."""
+        self.bom.write({"bom_line_ids": [(0, 0, {
+            "product_id": self.autre_profile.id,
+            "product_qty": 7.0,
+            "product_uom_id": self.metre.id,
+        })]})
+        self.lot.invalidate_recordset()
+        self.assertTrue(self.lot.debit_bom_modifiee)
+        self.assertIn(self.ensemble, self.lot._nomenclatures_debit_modifiees())
+        with self.assertRaises(UserError):
+            self.lot.action_generate_orders()
+
+    def test_reprise_ajoute_des_barres_entieres(self):
+        """+7 m par ensemble, 2 ensembles : 14 m, soit 3 barres de 6,5 m.
+
+        Le profile n'etait pas au besoin matiere : sa ligne est creee."""
+        self.bom.write({"bom_line_ids": [(0, 0, {
+            "product_id": self.autre_profile.id,
+            "product_qty": 7.0,
+            "product_uom_id": self.metre.id,
+        })]})
+        self.assertFalse(
+            self._ligne_matiere(self.autre_profile),
+            "le profile ne doit pas encore etre au besoin matiere")
+
+        # SANS LIGNE DE BESOIN, la longueur de barre ne peut venir que de la
+        # fiche article. C'est le seul chemin possible pour un profile que
+        # le plan de coupe n'a jamais mentionne.
+        if "x_studio_longueur_m" not in self.autre_profile._fields:
+            self.skipTest(
+                "x_studio_longueur_m absent : la longueur de barre d'un "
+                "profile inconnu du besoin matiere n'a aucune source.")
+        self.autre_profile.x_studio_longueur_m = 6.5
+
+        self.lot.action_reprendre_nomenclatures_debit()
+
+        ligne = self._ligne_matiere(self.autre_profile)
+        self.assertTrue(ligne)
+        # 14 m / 6,5 = 2,15 -> 3 barres
+        self.assertEqual(ligne.product_qty, 3.0)
+        self.assertAlmostEqual(ligne.debit_length, 14.0, places=3)
+        # Le profile d'origine n'a pas bouge : son besoin est inchange.
+        self.assertEqual(self._ligne_matiere(self.profile).product_qty, 4.0)
+        # Et plus rien ne bloque.
+        self.assertEqual(self.lot._nomenclatures_debit_modifiees(), {})
+
+    def test_reprise_ne_retire_que_des_barres_liberees(self):
+        """10 m -> 6,5 m par ensemble : 7 m de moins, soit 1 barre entiere."""
+        self.bom.bom_line_ids[0].product_qty = 6.5
+        self._dater(self.lot)
+        avant = self._ligne_matiere(self.profile).product_qty
+        self.lot.action_reprendre_nomenclatures_debit()
+        ligne = self._ligne_matiere(self.profile)
+        # 20 m -> 13 m : 7 m liberes, soit UNE barre de 6,5 m seulement.
+        self.assertEqual(ligne.product_qty, avant - 1.0)
+        self.assertAlmostEqual(ligne.debit_length, 13.0, places=3)
+
+    def test_of_de_debit_actif_interdit_la_reprise(self):
+        """Les composants sont figes : la reprise n'a plus de sens."""
+        ordre = self.env["mrp.production"].create({
+            "product_id": self.ensemble.id,
+            "product_qty": 1.0,
+            "lot_fabrication_id": self.lot.id,
+            "lot_production_type": "debit",
+        })
+        self.assertEqual(self.lot._of_debit_actif(), ordre)
+        with self.assertRaises(UserError):
+            self.lot.action_reprendre_nomenclatures_debit()
