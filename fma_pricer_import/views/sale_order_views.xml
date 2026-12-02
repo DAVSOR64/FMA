@@ -9,6 +9,33 @@
 
             <xpath expr="//div[@name='button_box']" position="before">
                 <field name="pricer_import_count" invisible="1"/>
+                <field name="pricer_import_incomplete" invisible="1"/>
+            </xpath>
+
+            <!--
+                LE MANQUE SE LIT LA OU L'ON TRAVAILLE. Il etait pose sur le
+                lot, que l'equipe methodes n'ouvre qu'au moment de generer
+                les OF : elle le decouvrait quand la confirmation etait
+                refusee, nomenclature deja terminee. Le meme bandeau, en
+                haut du devis, le dit des l'import.
+            -->
+            <xpath expr="//sheet" position="before">
+                <div class="alert alert-warning" role="alert"
+                     invisible="not pricer_import_incomplete">
+                    <b>Import incomplet.</b> Une partie de ce que décrivait le
+                    fichier du pricer n'a pas pu être reprise. Le lot ne pourra
+                    pas être confirmé en l'état : corrigez l'article et
+                    redéposez le fichier, ou ignorez les manques si le besoin
+                    matière a été complété à la main.
+                    <field name="pricer_import_issues" readonly="1"
+                           nolabel="1"/>
+                    <button name="action_view_lots" type="object"
+                            class="btn-link" string="Voir les lots"/>
+                    <button name="action_ignore_pricer_import_issues"
+                            type="object" class="btn-link"
+                            string="Ignorer les manques"
+                            confirm="Le besoin matière du lot restera partiel. Confirmer ?"/>
+                </div>
             </xpath>
 
             <xpath expr="//div[@name='button_box']" position="inside">
@@ -24,6 +51,39 @@
                  le menu Action (cf. action serveur ci-dessous), pour ne garder
                  en tete que les actions du quotidien. -->
 
+        </field>
+    </record>
+
+    <!--
+        Dans la liste : la ligne en orange, et un filtre pour n'avoir que
+        celles-la. La colonne reste invisible — elle ne sert qu'a porter la
+        decoration.
+    -->
+    <record id="view_quotation_tree_pricer_import" model="ir.ui.view">
+        <field name="name">sale.order.list.pricer.import.incomplete</field>
+        <field name="model">sale.order</field>
+        <field name="inherit_id" ref="sale.view_quotation_tree"/>
+        <field name="arch" type="xml">
+            <xpath expr="//list" position="attributes">
+                <attribute name="decoration-warning">pricer_import_incomplete</attribute>
+            </xpath>
+            <xpath expr="//list" position="inside">
+                <field name="pricer_import_incomplete" column_invisible="1"/>
+            </xpath>
+        </field>
+    </record>
+
+    <record id="view_sales_order_filter_pricer_import" model="ir.ui.view">
+        <field name="name">sale.order.search.pricer.import.incomplete</field>
+        <field name="model">sale.order</field>
+        <field name="inherit_id" ref="sale.view_sales_order_filter"/>
+        <field name="arch" type="xml">
+            <search position="inside">
+                <separator/>
+                <filter name="pricer_import_incomplete"
+                        string="Import incomplet"
+                        domain="[('pricer_import_incomplete', '=', True)]"/>
+            </search>
         </field>
     </record>
 

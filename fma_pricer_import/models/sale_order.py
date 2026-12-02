@@ -81,3 +81,82 @@ class SaleOrder(models.Model):
             "domain": [("target_sale_order_id", "=", self.id)],
             "view_mode": "list,form",
         }
+
+    # ------------------------------------------------------------------
+    # Les manques d'import, lus sur le devis
+    # ------------------------------------------------------------------
+    pricer_import_issues = fields.Text(
+        string="Manques à l'import",
+        compute="_compute_pricer_import_issues",
+        help="Ce que le fichier du pricer décrivait et qui n'a pas pu être "
+        "repris, lot par lot.",
+    )
+    pricer_import_incomplete = fields.Boolean(
+        string="Import incomplet",
+        compute="_compute_pricer_import_issues",
+        search="_search_pricer_import_incomplete",
+    )
+
+    @api.depends(
+        "order_line.lot_line_ids.lot_id.import_issues",
+        "order_line.lot_line_ids.lot_id.state",
+    )
+    def _compute_pricer_import_issues(self):
+        """Les manques des lots EN BROUILLON du devis.
+
+        CALCUL NON STOCKE, et c'est une contrainte, pas un choix de confort :
+        l'export Power BI lit sale.order colonne par colonne. Une colonne de
+        plus en base y apparaitrait sans que personne l'ait demandee.
+
+        Seuls les lots en brouillon comptent. Un lot confirme a forcement
+        passe le controle — ou ses manques ont ete assumes —, et continuer a
+        les afficher ferait du bandeau un decor qu'on cesse de lire.
+        """
+        for order in self:
+            lots = order.lot_ids.filtered(
+                lambda l: l.state == "draft" and l.import_incomplete)
+            order.pricer_import_issues = "\n\n".join(
+                "%s :\n%s" % (lot.display_name, lot.import_issues)
+                for lot in lots if lot.import_issues
+            ) or False
+            order.pricer_import_incomplete = bool(
+                order.pricer_import_issues)
+
+    def _search_pricer_import_incomplete(self, operator, value):
+        """Rend le champ calcule cherchable, donc filtrable.
+
+        On passe par les LOTS, dont ``import_incomplete`` est stocke : c'est
+        la seule facon de poser un domaine SQL sur une donnee qui n'a pas de
+        colonne ici.
+        """
+        lots = self.env["fma.lot.fabrication"].search([
+            ("state", "=", "draft"),
+            ("import_incomplete", "=", True),
+        ])
+        if operator not in ("=", "!="):
+            raise UserError(_(
+                "Le filtre « Import incomplet » ne se compare qu'à vrai ou "
+                "faux."))
+        # « = True » et « != False » cherchent la meme chose.
+        positif = bool(value) == (operator == "=")
+        return [("order_line.lot_line_ids.lot_id",
+                 "in" if positif else "not in", lots.ids)]
+
+    def action_ignore_pricer_import_issues(self):
+        """Assume les manques de tous les lots incomplets du devis.
+
+        Le detail reste poste sur CHAQUE lot par la methode du lot : c'est la
+        qu'on ira le chercher six mois plus tard. Le devis, lui, garde la
+        trace du geste et de son perimetre.
+        """
+        self.ensure_one()
+        lots = self.lot_ids.filtered(
+            lambda l: l.state == "draft" and l.import_incomplete)
+        if not lots:
+            return True
+        lots.action_ignore_import_issues()
+        self.message_post(body=_(
+            "Manques d'import assumés depuis le devis sur %(lots)s.",
+            lots=", ".join(lots.mapped("display_name")),
+        ))
+        return True

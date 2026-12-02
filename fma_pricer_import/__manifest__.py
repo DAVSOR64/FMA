@@ -144,7 +144,19 @@
     # x_tranche -- qui vaut 0 sur cette commande, alors que son nom dit « /2 ».
     # On rebatissait « A26-03-01167/0_F8.5 - TR7 » quand l'article s'appelle
     # « A26-03-01167/2_F8.5 - TR7 ». Le nom est desormais essaye tel quel.
-    "version": "19.0.1.60.4",
+    # 1.60.9 : les manques d'import se lisent sur le DEVIS, et plus
+    # seulement sur le lot. L'equipe methodes n'ouvre le lot qu'au moment de
+    # generer les OF : elle decouvrait le manque quand la confirmation etait
+    # refusee, nomenclature deja terminee. Meme bandeau en haut du devis,
+    # filtre « Import incomplet » et ligne en orange dans la liste. Les deux
+    # champs sont CALCULES NON STOCKES : l'export Power BI lit sale.order
+    # colonne par colonne, et une colonne de plus y apparaitrait sans que
+    # personne l'ait demandee.
+    #
+    # NOTE DE NUMEROTATION : la consigne prevoyait 1.60.5, deja pris par la
+    # branche fix-nomenclature-debit (1.60.5 a 1.60.8). On passe au-dessus
+    # pour que les deux lignees puissent fusionner dans n'importe quel ordre.
+    "version": "19.0.1.60.9",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """
