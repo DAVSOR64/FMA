@@ -202,7 +202,16 @@
     # NOTE DE NUMEROTATION : la consigne prevoyait 1.60.5, deja pris par la
     # branche fix-nomenclature-debit (1.60.5 a 1.60.8). On passe au-dessus
     # pour que les deux lignees puissent fusionner dans n'importe quel ordre.
-    "version": "19.0.1.63.0",
+    # 1.63.1 : numero de livraison, sur CETTE lignee, des deux chantiers
+    # repris de main — « nomenclatures de debit modifiees » et « manques
+    # d'import sur le devis ». Leurs numeros d'origine (1.60.5 a 1.60.10)
+    # sont tous INFERIEURS au 1.63.0 deja en base ici : les reprendre tels
+    # quels ne jouerait aucune mise a jour, et la migration de
+    # date_besoin_matiere ne serait jamais franchie. Le repertoire de
+    # migration est donc renomme en 19.0.1.63.1 : une migration ne se joue
+    # qu'au passage de SON numero, et ce numero differe d'une branche a
+    # l'autre.
+    "version": "19.0.1.63.1",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """

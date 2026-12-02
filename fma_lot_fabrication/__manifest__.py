@@ -196,7 +196,12 @@
     # qu'une ligne resiste. Deux usages mesurent la meme chose — la
     # repartition des couts, et la reprise des nomenclatures dans le besoin
     # matiere — et ils ne doivent pas pouvoir diverger.
-    "version": "19.0.1.120.0",
+    # 1.120.1 : _metres_de_profile est decoupe (reprise de la lignee main,
+    # 1.117.3 la-bas). La regle de conversion vit dans
+    # _metres_par_article_de_profile, qui rend le detail par article et NOMME
+    # les lignes qu'il n'a pas su mesurer ; _metres_de_profile n'en fait plus
+    # que la somme, resultat inchange.
+    "version": "19.0.1.120.1",
     "category": "Manufacturing",
     "summary": "Mise en lot des menuiseries : commerce (devis) -> production (OF debit + OF assemblage)",
     "description": """
