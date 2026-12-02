@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+
+    <!--
+        Dire sur la nomenclature elle-meme ce qu'elle ne fait pas.
+
+        Celui qui corrige une nomenclature d'ensemble debite croit corriger
+        la fabrication et les achats. Il n'en est rien : l'OF de debit est
+        cree sans nomenclature, ses composants viennent du besoin matiere du
+        lot, et les achats naissent de ces composants. L'avertissement est
+        pose la ou se fait le geste, pas seulement sur le lot.
+    -->
+    <record id="view_mrp_bom_form_debit" model="ir.ui.view">
+        <field name="name">mrp.bom.form.semi.fini.debit</field>
+        <field name="model">mrp.bom</field>
+        <field name="inherit_id" ref="mrp.mrp_bom_form_view"/>
+        <field name="arch" type="xml">
+            <xpath expr="//sheet" position="before">
+                <field name="fma_semi_fini" invisible="1"/>
+                <div class="alert alert-info" role="alert"
+                     invisible="fma_semi_fini != 'debit'">
+                    <b>Nomenclature d'un ensemble débité :</b> elle ne pilote
+                    ni l'OF de débit ni les achats. Après modification,
+                    cliquez sur « Reprendre les nomenclatures de débit » sur
+                    le lot, avant de générer les OF.
+                </div>
+            </xpath>
+        </field>
+    </record>
+
+</odoo>
