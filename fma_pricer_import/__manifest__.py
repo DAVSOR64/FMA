@@ -166,6 +166,10 @@
     # l'onglet Besoin matiere, ecrit a l'import depuis le plan de coupe. Une
     # nomenclature -DEB modifiee ensuite ne change donc rien, et rien ne le
     # disait. Cette date est le repere qui permet de s'en apercevoir.
+    # 1.60.6 : une nomenclature de debit modifiee apres l'import se voit.
+    # Un bandeau sur le lot, un autre sur la nomenclature elle-meme — la ou
+    # se fait le geste — disent qu'elle ne pilote ni l'OF de debit ni les
+    # achats.
     "version": "19.0.1.63.0",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
@@ -203,6 +207,7 @@ enregistrement, avec ses logs, pour consultation.
         "views/mrp_workcenter_views.xml",
         "views/fma_lot_fabrication_views.xml",
         "views/product_template_views.xml",
+        "views/mrp_bom_views.xml",
     ],
     "installable": True,
     "application": False,

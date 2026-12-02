@@ -1,7 +1,16 @@
 # -*- coding: utf-8 -*-
 """Rattachement d'un lot Odoo au lot du pricer, et suivi des manques d'import."""
+from datetime import timedelta
+
 from odoo import _, api, fields, models
 from odoo.exceptions import UserError
+
+#: Marge entre l'ecriture des nomenclatures de debit et celle de la date du
+#: lot. L'import ecrit les nomenclatures pendant _sync_sale_lines, puis date
+#: le lot a la fin de _sync_lot : quelques secondes plus tard, parfois
+#: davantage sur une grosse affaire. Sans cette marge, l'import se
+#: signalerait lui-meme comme « modification apres coup ».
+MARGE_NOMENCLATURE = timedelta(minutes=2)
 
 
 class FmaLotFabrication(models.Model):
@@ -48,6 +57,17 @@ class FmaLotFabrication(models.Model):
         help="Date à laquelle le besoin matière (barres) a été écrit par "
         "l'import ou repris des nomenclatures de débit. Une nomenclature de "
         "débit modifiée après cette date n'est pas reprise.",
+    )
+
+    debit_bom_modifiee = fields.Boolean(
+        string="Nomenclature de débit modifiée",
+        compute="_compute_debit_bom_modifiee",
+        help="Au moins un ensemble débité du lot a vu sa nomenclature "
+        "changer après l'écriture du besoin matière.",
+    )
+    debit_bom_modifiee_detail = fields.Text(
+        string="Nomenclatures de débit modifiées",
+        compute="_compute_debit_bom_modifiee",
     )
 
     debit_length = fields.Float(
@@ -128,3 +148,83 @@ class FmaLotFabrication(models.Model):
             )
             lot.import_issues = False
         return True
+
+    # ------------------------------------------------------------------
+    # Nomenclatures de debit modifiees apres l'import
+    # ------------------------------------------------------------------
+    def _of_debit_actif(self):
+        """L'OF de debit du lot, s'il en existe un qui compte encore.
+
+        Ni termine ni annule : un ordre annule ne consomme plus rien, et le
+        besoin matiere redevient donc modifiable.
+        """
+        self.ensure_one()
+        return self.production_ids.filtered(
+            lambda p: p.lot_production_type == "debit"
+            and p.state not in ("done", "cancel")
+        )[:1]
+
+    def _nomenclatures_debit_modifiees(self):
+        """``{ensemble debite: date}`` des nomenclatures changees apres coup.
+
+        POURQUOI CE CONTROLE EXISTE. L'OF de debit est cree avec
+        ``bom_id = False`` : ses composants viennent de l'onglet Besoin
+        matiere, ecrit a l'import depuis le plan de coupe du pricer. La
+        nomenclature de l'ensemble debite (« <repere>-DEB ») est ecrite a
+        cote, pour l'information et la valorisation — elle ne pilote NI l'OF
+        de debit, NI les achats, qui naissent de ses composants.
+
+        Modifier cette nomenclature dans Odoo apres l'import ne change donc
+        rien a ce qu'on fabrique et a ce qu'on achete. C'est ce silence qui a
+        coute une affaire (A26-08-03472) : la correction paraissait faite.
+
+        « Modifiee » se mesure sur la nomenclature ET ses lignes : ajouter un
+        profile ne touche pas au write_date de l'en-tete. Une nomenclature
+        creee apres l'import est couverte par la meme mesure, son write_date
+        valant au moins sa creation.
+
+        Sans ``date_besoin_matiere``, on ne rend RIEN : pas de repere, pas de
+        verdict. Mieux vaut ne rien dire que tout signaler.
+        """
+        self.ensure_one()
+        if not self.date_besoin_matiere:
+            return {}
+        borne = self.date_besoin_matiere + MARGE_NOMENCLATURE
+        Bom = self.env["mrp.bom"]
+        modifiees = {}
+        for article in self.line_ids.product_debit_id:
+            boms = Bom.search([
+                ("product_tmpl_id", "=", article.product_tmpl_id.id),
+                ("type", "=", "normal"),
+            ])
+            if not boms:
+                continue
+            dates = [b.write_date for b in boms if b.write_date]
+            dates += [l.write_date for l in boms.bom_line_ids if l.write_date]
+            if not dates:
+                continue
+            derniere = max(dates)
+            if derniere > borne:
+                modifiees[article] = derniere
+        return modifiees
+
+    @api.depends("date_besoin_matiere", "line_ids.product_debit_id")
+    def _compute_debit_bom_modifiee(self):
+        """Calcul NON STOCKE, et c'est voulu.
+
+        La donnee qu'on mesure vit sur mrp.bom et ses lignes, qu'aucune
+        relation ne rattache au lot : Odoo ne saurait pas quand invalider un
+        champ stocke. On relit donc a chaque affichage — quelques
+        nomenclatures par lot, le cout est negligeable.
+        """
+        for lot in self:
+            modifiees = lot._nomenclatures_debit_modifiees()
+            lot.debit_bom_modifiee = bool(modifiees)
+            lot.debit_bom_modifiee_detail = "\n".join(
+                _("- %(article)s (modifiée le %(date)s)",
+                  article=article.display_name,
+                  date=fields.Datetime.context_timestamp(
+                      lot, date).strftime("%d/%m/%Y %H:%M"))
+                for article, date in sorted(
+                    modifiees.items(), key=lambda c: c[0].display_name)
+            ) or False

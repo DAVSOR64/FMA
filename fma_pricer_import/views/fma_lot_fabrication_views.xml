@@ -30,6 +30,27 @@
                     etre confirme en l'etat.
                     <field name="import_issues" readonly="1" nolabel="1"/>
                 </div>
+
+                <!--
+                    Nomenclatures de debit modifiees apres l'import.
+
+                    Le bandeau ne sert que tant qu'on peut encore agir : une
+                    fois l'OF de debit genere, ses composants sont figes et
+                    la reprise ne s'applique plus. On se fie a
+                    production_debit_id ; un OF annule le laisse renseigne,
+                    et le bandeau restera donc masque — c'est le cas rare, et
+                    « Generer les OF » le dira de toute facon (FMA-4).
+                -->
+                <field name="production_debit_id" invisible="1"/>
+                <field name="debit_bom_modifiee" invisible="1"/>
+                <div class="alert alert-warning" role="alert"
+                     invisible="not debit_bom_modifiee or production_debit_id">
+                    <b>Nomenclatures de débit modifiées après l'import :</b>
+                    l'OF de débit et les achats ne les reprendront pas, ils
+                    suivent l'onglet Besoin matière.
+                    <field name="debit_bom_modifiee_detail" readonly="1"
+                           nolabel="1"/>
+                </div>
             </xpath>
 
             <xpath expr="//field[@name='logikal_ref']" position="after">

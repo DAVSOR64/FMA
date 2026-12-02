@@ -6,3 +6,4 @@ from . import fma_lot_cut_line
 from . import pricer_engine
 from . import sale_order
 from . import mrp_workcenter
+from . import mrp_bom
