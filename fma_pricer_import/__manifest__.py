@@ -168,7 +168,13 @@
     # et on achetrait autre chose que ce que le bureau d'etudes vient de
     # corriger. Un lot qui a deja son OF de debit n'est pas bloque — on
     # relance souvent ce bouton pour un assemblage ajoute.
-    "version": "19.0.1.60.8",
+    # 1.60.10 : numero de livraison de tout ce qui precede (1.60.5 a
+    # 1.60.8, ecrits avant que la branche « manques sur le devis » ne prenne
+    # 1.60.9 sur main). Un numero INFERIEUR a celui deja en base ne joue
+    # aucune mise a jour : le code arriverait sans sa colonne
+    # date_besoin_matiere, et la migration ne serait jamais franchie. D'ou ce
+    # bond, et le renommage du repertoire de migration en 19.0.1.60.10.
+    "version": "19.0.1.60.10",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """
