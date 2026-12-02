@@ -161,6 +161,11 @@
     # « <commande>-CHANTIER », et les barres partagees entre phases y sont
     # reprises au lieu de faire refuser le fichier. Une affaire deja lotie
     # autrement est refusee : annuler ses lots d'abord. Diffus inchange.
+    # 1.60.5 : le besoin matiere du lot est DATE. L'OF de debit et les
+    # achats ne lisent jamais la nomenclature de debit — ils suivent
+    # l'onglet Besoin matiere, ecrit a l'import depuis le plan de coupe. Une
+    # nomenclature -DEB modifiee ensuite ne change donc rien, et rien ne le
+    # disait. Cette date est le repere qui permet de s'en apercevoir.
     "version": "19.0.1.63.0",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",

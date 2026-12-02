@@ -2186,6 +2186,12 @@ class FmaPricerEngine(models.AbstractModel):
 
         issues = self._sync_lot_lines(lot, lot_pivot, sale_lines, missing_lines)
         issues += self._sync_lot_materials(lot, lot_pivot)
+        # LE BESOIN MATIERE EST DATE, et c'est la seule facon de savoir plus
+        # tard qu'une nomenclature de debit a bouge apres lui. Pose APRES
+        # _sync_lot_materials, et donc apres _sync_debit_bom, qui s'execute
+        # pendant _sync_sale_lines, bien avant cette boucle : la date est
+        # posterieure a tout ce que l'import ecrit.
+        lot.date_besoin_matiere = fields.Datetime.now()
         self._sync_lot_cuts(lot, lot_pivot, sale_lines)
         self._set_lot_debit_product(lot)
         lot.import_issues = "\n".join("- %s" % i for i in issues) or False
