@@ -131,7 +131,15 @@
     # (mrp_capacity_planning 1.1.1), mais le chemin du cycle ne l'appelait
     # nulle part : sans cet appel, la correction ne servait qu'aux
     # replanifications.
-    "version": "19.0.1.117.2",
+    # 1.117.3 : _metres_de_profile est decoupe. La regle de conversion
+    # (metre, piece, unite propre comme « ML ») vit desormais dans
+    # _metres_par_article_de_profile, qui rend le detail par article et NOMME
+    # les lignes qu'il n'a pas su mesurer. _metres_de_profile n'en fait plus
+    # que la somme : son resultat est inchange, y compris le repli a 0.0 des
+    # qu'une ligne resiste. Deux usages mesurent la meme chose — la
+    # repartition des couts, et la reprise des nomenclatures dans le besoin
+    # matiere — et ils ne doivent pas pouvoir diverger.
+    "version": "19.0.1.117.3",
     "category": "Manufacturing",
     "summary": "Mise en lot des menuiseries : commerce (devis) -> production (OF debit + OF assemblage)",
     "description": """

@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """Rattachement d'un lot Odoo au lot du pricer, et suivi des manques d'import."""
+import math
 from datetime import timedelta
 
 from odoo import _, api, fields, models
@@ -228,3 +229,140 @@ class FmaLotFabrication(models.Model):
                 for article, date in sorted(
                     modifiees.items(), key=lambda c: c[0].display_name)
             ) or False
+
+    # ------------------------------------------------------------------
+    # Reprendre les nomenclatures de debit dans le besoin matiere
+    # ------------------------------------------------------------------
+    #: En deca, l'ecart ne vaut pas qu'on touche a une ligne : un millimetre
+    #: sur une barre de six metres, c'est du bruit de conversion.
+    TOLERANCE_METRE = 0.001
+
+    def action_reprendre_nomenclatures_debit(self):
+        """Reporte les nomenclatures de debit dans le besoin matiere du lot.
+
+        CE QUE CE BOUTON REPARE. L'OF de debit ne lit pas les nomenclatures
+        « -DEB » : il consomme les barres du besoin matiere, ecrit a l'import
+        depuis le plan de coupe. Corriger une nomenclature apres coup ne
+        change donc rien — ni a l'OF, ni aux achats qui en naissent. Ce
+        bouton fait le report, et il est le seul endroit ou les deux se
+        rencontrent.
+
+        ON RAISONNE EN METRES, ON ECRIT EN BARRES. Le besoin de la
+        nomenclature se mesure en metres ; le besoin matiere se commande en
+        barres. L'ecart est donc converti par la longueur de barre de la
+        ligne — celle que le pricer a optimisee —, a defaut par celle de la
+        fiche article.
+
+        ON N'ENLEVE QUE DES BARRES ENTIERES LIBEREES. Un ecart negatif de
+        trois metres sur une barre de six n'en libere aucune : le plan de
+        coupe du pricer reste valable, et retirer la barre laisserait la
+        scie sans matiere. D'ou l'arrondi au-dessus pour ce qu'on ajoute, et
+        en dessous pour ce qu'on retire.
+        """
+        self.ensure_one()
+        if self.state in ("done", "cancel"):
+            raise UserError(_(
+                "Le lot %s est terminé ou annulé : son besoin matière ne se "
+                "reprend plus.", self.display_name))
+        debit = self._of_debit_actif()
+        if debit:
+            raise UserError(_(
+                "L'OF de débit %s existe déjà : annulez les OF du lot pour "
+                "reprendre le besoin matière.", debit.display_name))
+
+        besoin, refus = self._besoin_des_nomenclatures_debit()
+        rapport, refus_barres = self._appliquer_besoin_nomenclatures(besoin)
+
+        self.date_besoin_matiere = fields.Datetime.now()
+        self._rendre_compte_reprise(rapport, refus + refus_barres)
+        return True
+
+    def _besoin_des_nomenclatures_debit(self):
+        """``({article: metres}, [lignes non mesurables])`` pour tout le lot."""
+        self.ensure_one()
+        besoin, refus = {}, []
+        for ligne in self.line_ids:
+            article = ligne.product_debit_id
+            if not article or not ligne.product_qty:
+                continue
+            mesures, non_mesurables, par_unite = (
+                self._metres_par_article_de_profile(article))
+            for nom in non_mesurables:
+                refus.append(_(
+                    "%(ensemble)s : la ligne « %(ligne)s » ne se laisse pas "
+                    "mesurer en mètres, elle est ignorée.",
+                    ensemble=article.display_name, ligne=nom))
+            facteur = ligne.product_qty / (par_unite or 1.0)
+            for profile, metres in mesures.items():
+                besoin[profile] = besoin.get(profile, 0.0) + metres * facteur
+        return besoin, refus
+
+    def _appliquer_besoin_nomenclatures(self, besoin):
+        """Ecrit l'ecart dans le besoin matiere. Rend (rapport, refus)."""
+        self.ensure_one()
+        Ligne = self.env["fma.lot.material.line"]
+        par_article = {l.product_id: l for l in self.material_line_ids}
+        rapport, refus = [], []
+
+        for profile, metres in sorted(
+                besoin.items(), key=lambda c: c[0].display_name or ""):
+            ligne = par_article.get(profile)
+            importe = ligne.debit_length if ligne else 0.0
+            ecart = metres - importe
+            if abs(ecart) < self.TOLERANCE_METRE:
+                continue
+
+            longueur = (ligne.bar_length if ligne else 0.0) or (
+                profile.x_studio_longueur_m
+                if "x_studio_longueur_m" in profile._fields else 0.0) or 0.0
+            if not longueur:
+                refus.append(_(
+                    "%(article)s : longueur de barre inconnue, ni sur la "
+                    "ligne de besoin ni sur la fiche article. Rien n'a été "
+                    "modifié.", article=profile.display_name))
+                continue
+
+            if not ligne:
+                barres = math.ceil(metres / longueur)
+                avant = 0.0
+                ligne = Ligne.create({
+                    "lot_id": self.id,
+                    "product_id": profile.id,
+                    "product_qty": barres,
+                    "product_uom_id": profile.uom_id.id,
+                    "bar_length": longueur,
+                    "note": "Ajouté depuis la nomenclature de débit",
+                })
+            else:
+                avant = ligne.product_qty
+                if ecart > 0:
+                    barres = avant + math.ceil(ecart / longueur)
+                else:
+                    barres = max(0.0, avant - math.floor(-ecart / longueur))
+                ligne.product_qty = barres
+
+            ligne.debit_length = metres
+            rapport.append(_(
+                "%(article)s : %(bav)s → %(bap)s barre(s), "
+                "%(mav).3f → %(map).3f m",
+                article=profile.display_name,
+                bav=avant, bap=barres, mav=importe, map=metres))
+        return rapport, refus
+
+    def _rendre_compte_reprise(self, rapport, refus):
+        """Dit dans le fil du lot ce qui a bouge, et ce qui n'a pas pu."""
+        self.ensure_one()
+        corps = []
+        if rapport:
+            corps.append(_(
+                "<b>Besoin matière repris des nomenclatures de débit</b> — "
+                "%(nb)s article(s) :<br/>%(liste)s",
+                nb=len(rapport), liste="<br/>".join(rapport)))
+        else:
+            corps.append(_(
+                "<b>Besoin matière repris des nomenclatures de débit</b> : "
+                "rien à changer, l'écart est inférieur au millimètre."))
+        if refus:
+            corps.append(_(
+                "<br/><b>Non repris</b> :<br/>%s", "<br/>".join(refus)))
+        self.message_post(body="".join(corps))
