@@ -162,7 +162,13 @@
     # _metres_de_profile, decoupee en _metres_par_article_de_profile
     # (fma_lot_fabrication 1.117.3), pour que les deux usages ne puissent pas
     # diverger.
-    "version": "19.0.1.60.7",
+    # 1.60.8 : « Generer les OF » refuse de partir sur un besoin matiere
+    # perime. Generer l'OF de debit fige ses composants et lance les achats :
+    # si une nomenclature de debit a bouge depuis l'import, on fabriquerait
+    # et on achetrait autre chose que ce que le bureau d'etudes vient de
+    # corriger. Un lot qui a deja son OF de debit n'est pas bloque — on
+    # relance souvent ce bouton pour un assemblage ajoute.
+    "version": "19.0.1.60.8",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """
