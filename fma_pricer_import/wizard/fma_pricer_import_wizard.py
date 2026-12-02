@@ -109,15 +109,52 @@ class FmaPricerImportWizard(models.TransientModel):
             )
         )
 
+        lots = self.env["fma.lot.fabrication"]
         if connector:
             connector.export_data_from_db()
             if self.create_lots:
-                self._import_lots(order)
+                lots = self._import_lots(order)
         else:
             # Sur un export TechDesign, le pivot EST l'import : aucun
             # connecteur n'a pose les lignes en amont, et la case « creer les
             # lots » n'a donc pas a pouvoir le desactiver.
-            self._import_lots(order)
+            lots = self._import_lots(order)
+
+        # UN IMPORT INCOMPLET RAMENE SUR LE DEVIS, pas sur le journal du
+        # connecteur. Le journal dit ce que l'import a fait ; le devis dit ce
+        # qu'il reste a faire, et c'est la seule chose qui doit arreter
+        # quelqu'un a cet instant. Le journal reste a un clic, par le bouton
+        # « Imports Pricer ».
+        #
+        # Notification COLLANTE : elle attend qu'on la ferme. Un bandeau qui
+        # s'efface au bout de trois secondes se rate, et c'est exactement ce
+        # qu'on cherche a corriger.
+        incomplets = lots.filtered("import_incomplete")
+        if incomplets:
+            return {
+                "type": "ir.actions.client",
+                "tag": "display_notification",
+                "params": {
+                    "type": "warning",
+                    "sticky": True,
+                    "title": _("Import incomplet"),
+                    "message": _(
+                        "%(lots)s : une partie du fichier n'a pas pu être "
+                        "reprise. Le détail est en haut du devis. Le lot ne "
+                        "pourra pas être confirmé tant que les manques ne "
+                        "sont pas levés.",
+                        lots=", ".join(incomplets.mapped("display_name")),
+                    ),
+                    "next": {
+                        "type": "ir.actions.act_window",
+                        "name": _("Devis"),
+                        "res_model": "sale.order",
+                        "res_id": order.id,
+                        "view_mode": "form",
+                        "target": "current",
+                    },
+                },
+            }
 
         if connector:
             return {
@@ -155,11 +192,15 @@ class FmaPricerImportWizard(models.TransientModel):
 
         Les adaptateurs lisent un chemin : on materialise donc le binaire du
         wizard dans un fichier temporaire, supprime aussitot apres.
+
+        REND LES LOTS. L'appelant en a besoin pour savoir s'il doit ramener
+        l'utilisateur sur le devis : un lot incomplet ne se voit que la.
         """
         self.ensure_one()
+        Lot = self.env["fma.lot.fabrication"]
         content = base64.b64decode(self.file or b"")
         if not content:
-            return
+            return Lot
 
         # Suffixe neutre : le fichier peut etre une base SQLite (LOGIKAL) ou
         # un XML (TechDesign). Le moteur reconnait le format a son contenu.
@@ -183,3 +224,4 @@ class FmaPricerImportWizard(models.TransientModel):
                     names=", ".join(lots.mapped("display_name")),
                 )
             )
+        return lots
