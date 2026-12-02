@@ -41,6 +41,15 @@ class FmaLotFabrication(models.Model):
         "n'est pas leve ou assume.",
     )
 
+    date_besoin_matiere = fields.Datetime(
+        string="Besoin matière établi le",
+        readonly=True,
+        copy=False,
+        help="Date à laquelle le besoin matière (barres) a été écrit par "
+        "l'import ou repris des nomenclatures de débit. Une nomenclature de "
+        "débit modifiée après cette date n'est pas reprise.",
+    )
+
     debit_length = fields.Float(
         string="Besoin debit (m)",
         compute="_compute_debit_lengths",

@@ -144,7 +144,12 @@
     # x_tranche -- qui vaut 0 sur cette commande, alors que son nom dit « /2 ».
     # On rebatissait « A26-03-01167/0_F8.5 - TR7 » quand l'article s'appelle
     # « A26-03-01167/2_F8.5 - TR7 ». Le nom est desormais essaye tel quel.
-    "version": "19.0.1.60.4",
+    # 1.60.5 : le besoin matiere du lot est DATE. L'OF de debit et les
+    # achats ne lisent jamais la nomenclature de debit — ils suivent
+    # l'onglet Besoin matiere, ecrit a l'import depuis le plan de coupe. Une
+    # nomenclature -DEB modifiee ensuite ne change donc rien, et rien ne le
+    # disait. Cette date est le repere qui permet de s'en apercevoir.
+    "version": "19.0.1.60.5",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """
