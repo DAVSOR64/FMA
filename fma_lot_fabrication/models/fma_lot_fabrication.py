@@ -2810,13 +2810,39 @@ class FmaLotFabrication(models.Model):
         ``0.0`` des qu'UNE ligne ne se laisse pas mesurer, ou sans
         nomenclature : une longueur partielle fausserait la repartition, mieux
         vaut alors s'en remettre aux quantites.
+
+        LA REGLE DE CONVERSION N'EST PAS ICI : elle vit dans
+        ``_metres_par_article_de_profile``, qui rend le detail. Cette
+        methode-ci n'en fait que la somme. Deux appelants mesurent la meme
+        chose — la repartition des couts, et la reprise des nomenclatures
+        dans le besoin matiere — et ils ne doivent pas pouvoir diverger.
+        """
+        self.ensure_one()
+        mesures, refus, par_unite = self._metres_par_article_de_profile(product)
+        if refus:
+            return 0.0
+        return sum(mesures.values()) / par_unite
+
+    def _metres_par_article_de_profile(self, product):
+        """``({article: metres}, [lignes non mesurables], quantite de la nomenclature)``.
+
+        Le detail de ce que ``_metres_de_profile`` resume. Les metres rendus
+        valent pour la nomenclature ENTIERE : c'est au troisieme element,
+        ``bom.product_qty``, qu'il faut les diviser pour obtenir le besoin
+        d'UN exemplaire.
+
+        Les lignes non mesurables sont NOMMEES plutot que silencieuses. Le
+        calcul de cout s'en remet aux quantites des qu'il y en a une — une
+        longueur partielle fausserait la repartition —, mais la reprise du
+        besoin matiere, elle, peut parfaitement traiter les autres lignes et
+        dire lesquelles elle a laissees de cote.
         """
         self.ensure_one()
         bom = self.env["mrp.bom"]._bom_find(
             product, company_id=self.company_id.id, bom_type="normal"
         ).get(product)
         if not bom or not bom.bom_line_ids:
-            return 0.0
+            return {}, [], 1.0
         Uom = self.env["uom.uom"]
         metre = self.env.ref("uom.product_uom_meter", raise_if_not_found=False)
         piece = self.env.ref("uom.product_uom_unit", raise_if_not_found=False)
@@ -2825,7 +2851,7 @@ class FmaLotFabrication(models.Model):
             tete = (uom.parent_path or "").split("/")[0]
             return Uom.browse(int(tete)) if tete.isdigit() else uom
 
-        total = 0.0
+        mesures, refus = {}, []
         for ligne in bom.bom_line_ids:
             uom, qty, article = (
                 ligne.product_uom_id, ligne.product_qty, ligne.product_id)
@@ -2833,7 +2859,7 @@ class FmaLotFabrication(models.Model):
                 continue
             base = racine(uom)
             if metre and base == racine(metre):
-                total += uom._compute_quantity(qty, metre, round=False)
+                metres = uom._compute_quantity(qty, metre, round=False)
             elif piece and base == racine(piece):
                 # Compte a la piece — une fraction de barre : il faut la
                 # longueur de la barre pour en faire des metres.
@@ -2842,13 +2868,15 @@ class FmaLotFabrication(models.Model):
                     if "x_studio_longueur_m" in article._fields else 0.0
                 ) or 0.0
                 if not longueur or uom != article.uom_id:
-                    return 0.0
-                total += qty * longueur
+                    refus.append(article.display_name or "?")
+                    continue
+                metres = qty * longueur
             else:
                 # Une unite propre a la base, « ML » et les barres qui s'y
                 # rattachent : son unite de reference est le metre lineaire.
-                total += uom._compute_quantity(qty, base, round=False)
-        return total / (bom.product_qty or 1.0)
+                metres = uom._compute_quantity(qty, base, round=False)
+            mesures[article] = mesures.get(article, 0.0) + metres
+        return mesures, refus, (bom.product_qty or 1.0)
 
     def _parts_de_cout_debit(self, sorties):
         """{ensemble debite: part du cout de l'OF de debit, en %}.

@@ -174,6 +174,28 @@
     #   les numeros de l'OF d'affaire.
     # Nouveaux champs (fma_of_affaire, fma_series_menuiserie_ids) : montee
     # de version obligatoire.
+    # 1.117.1 : en secours du cycle, les assemblages d'un lot demarrent
+    # ensemble. _chainer_debit_et_assemblage retroplanifie chaque assemblage
+    # separement : ils finissent le meme jour mais demarrent chacun selon leur
+    # charge, et un lot s'etalait (A26-11-10255 : debit le 8 mars, assemblages
+    # le 9 et le 11). Le cycle, lui, les fait partir ensemble. On aligne donc
+    # les retardataires sur le premier debut, en reculant leur fin de fab du
+    # meme nombre de jours ouvres : ils finissent plus tot, jamais plus tard,
+    # et le controle de livraison ne peut pas s'y opposer. Le premier debut
+    # ne bouge pas, le debit reste cale sur sa veille ouvree.
+    # 1.117.2 : le cycle resequence les operations avant de les dater. Le
+    # resequencement aligne `sequence` sur `op_sequence`
+    # (mrp_capacity_planning 1.1.1), mais le chemin du cycle ne l'appelait
+    # nulle part : sans cet appel, la correction ne servait qu'aux
+    # replanifications.
+    # 1.117.3 : _metres_de_profile est decoupe. La regle de conversion
+    # (metre, piece, unite propre comme « ML ») vit desormais dans
+    # _metres_par_article_de_profile, qui rend le detail par article et NOMME
+    # les lignes qu'il n'a pas su mesurer. _metres_de_profile n'en fait plus
+    # que la somme : son resultat est inchange, y compris le repli a 0.0 des
+    # qu'une ligne resiste. Deux usages mesurent la meme chose — la
+    # repartition des couts, et la reprise des nomenclatures dans le besoin
+    # matiere — et ils ne doivent pas pouvoir diverger.
     "version": "19.0.1.120.0",
     "category": "Manufacturing",
     "summary": "Mise en lot des menuiseries : commerce (devis) -> production (OF debit + OF assemblage)",

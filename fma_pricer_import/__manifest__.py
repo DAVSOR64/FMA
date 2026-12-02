@@ -170,6 +170,15 @@
     # Un bandeau sur le lot, un autre sur la nomenclature elle-meme — la ou
     # se fait le geste — disent qu'elle ne pilote ni l'OF de debit ni les
     # achats.
+    # 1.60.7 : bouton « Reprendre les nomenclatures de debit ». Il reporte
+    # dans le besoin matiere, en barres, ce que les nomenclatures disent en
+    # metres : c'est le seul endroit ou les deux se rencontrent. On n'ajoute
+    # que des barres entieres, et on n'en retire que des entieres LIBEREES —
+    # le plan de coupe du pricer reste valable. La regle de conversion
+    # metres/pieces/ML n'est pas recopiee : elle sort de
+    # _metres_de_profile, decoupee en _metres_par_article_de_profile
+    # (fma_lot_fabrication 1.117.3), pour que les deux usages ne puissent pas
+    # diverger.
     "version": "19.0.1.63.0",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
