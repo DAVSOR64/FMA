@@ -153,6 +153,11 @@
     # colonne par colonne, et une colonne de plus y apparaitrait sans que
     # personne l'ait demandee.
     #
+    # Et l'import lui-meme y ramene : un fichier qui laisse un lot
+    # incomplet rend desormais la main sur le DEVIS, avec une notification
+    # collante, au lieu d'ouvrir le journal du connecteur. Le journal reste
+    # a un clic par le bouton « Imports Pricer ».
+    #
     # NOTE DE NUMEROTATION : la consigne prevoyait 1.60.5, deja pris par la
     # branche fix-nomenclature-debit (1.60.5 a 1.60.8). On passe au-dessus
     # pour que les deux lignees puissent fusionner dans n'importe quel ordre.
