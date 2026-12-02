@@ -366,3 +366,34 @@ class FmaLotFabrication(models.Model):
             corps.append(_(
                 "<br/><b>Non repris</b> :<br/>%s", "<br/>".join(refus)))
         self.message_post(body="".join(corps))
+
+    def action_generate_orders(self):
+        """Refuse de generer les OF sur un besoin matiere perime.
+
+        Generer l'OF de debit fige ses composants, et les achats partent
+        dans la foulee. Si une nomenclature de debit a bouge depuis
+        l'import, ce qu'on va fabriquer et acheter n'est deja plus ce que le
+        bureau d'etudes vient de corriger — et c'est precisement ce que
+        personne ne voyait.
+
+        UN LOT QUI A DEJA SON OF DE DEBIT N'EST PAS BLOQUE : on relance
+        souvent ce bouton pour un assemblage ajoute, et il serait absurde de
+        le refuser pour un besoin matiere qu'il ne touchera plus de toute
+        facon.
+        """
+        for lot in self:
+            if lot._of_debit_actif():
+                continue
+            modifiees = lot._nomenclatures_debit_modifiees()
+            if not modifiees:
+                continue
+            raise UserError(_(
+                "Les nomenclatures de débit de ces articles ont été "
+                "modifiées après l'import : %(detail)s.\n\n"
+                "Cliquez sur « Reprendre les nomenclatures de débit » sur le "
+                "lot, ou réimportez le fichier LOGIKAL, avant de générer les "
+                "OF.",
+                detail=", ".join(sorted(
+                    a.display_name or "?" for a in modifiees)),
+            ))
+        return super().action_generate_orders()
