@@ -164,6 +164,22 @@ class FmaLotFabrication(models.Model):
             parts[plus_gros] = round(parts[plus_gros] - 0.01, 2)
         return parts
 
+    def _fma_annuler_ordres_vides(self, ordres):
+        """Annule des OF dont tous les mouvements ont ete deplaces.
+
+        L'etat d'un OF est calcule a partir de ses mouvements de produit
+        fini : sans aucun mouvement, action_cancel() le laisse « Confirme ».
+        On pose donc l'etat a la main sur ceux qui restent ouverts.
+        """
+        ordres = ordres.filtered(lambda p: p.state not in ("done", "cancel"))
+        if not ordres:
+            return
+        ordres.workorder_ids.filtered(
+            lambda w: w.state not in ("done", "cancel")).unlink()
+        ordres.action_cancel()
+        ordres.filtered(lambda p: p.state != "cancel").write(
+            {"state": "cancel"})
+
     # ------------------------------------------------------------------
     # L'absorption
     # ------------------------------------------------------------------
@@ -185,6 +201,15 @@ class FmaLotFabrication(models.Model):
             lambda p: p.state not in ("done", "cancel"))
         affaire = assemblages.filtered("fma_of_affaire")[:1]
         candidats = assemblages - assemblages.filtered("fma_of_affaire")
+        # Un ordre deja vide par une absorption precedente (plus aucun
+        # mouvement actif) n'a plus rien a donner : on le ferme, sans
+        # recompter sa quantite dans l'OF d'affaire.
+        vides = candidats.filtered(lambda p: not (
+            p.move_raw_ids | p.move_finished_ids).filtered(
+                lambda m: m.state not in ("done", "cancel")))
+        if vides:
+            self._fma_annuler_ordres_vides(vides)
+            candidats -= vides
         demarres = candidats.filtered(
             lambda p: p.state != "confirmed"
             or p.workorder_ids.time_ids
@@ -306,7 +331,7 @@ class FmaLotFabrication(models.Model):
         for ligne in self.line_ids.filtered(
                 lambda l: l.production_id in enfants):
             ligne.production_id = affaire
-        enfants.action_cancel()
+        self._fma_annuler_ordres_vides(enfants)
 
         # 8. La complexite : celle de toute l'affaire, au format habituel.
         if "x_studio_niveau_de_complexite" in affaire._fields:

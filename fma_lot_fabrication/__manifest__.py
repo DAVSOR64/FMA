@@ -201,7 +201,7 @@
     # _metres_par_article_de_profile, qui rend le detail par article et NOMME
     # les lignes qu'il n'a pas su mesurer ; _metres_de_profile n'en fait plus
     # que la somme, resultat inchange.
-    "version": "19.0.1.120.1",
+    "version": "19.0.1.120.2",
     "category": "Manufacturing",
     "summary": "Mise en lot des menuiseries : commerce (devis) -> production (OF debit + OF assemblage)",
     "description": """
