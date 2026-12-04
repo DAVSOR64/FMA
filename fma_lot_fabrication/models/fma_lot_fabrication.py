@@ -1421,13 +1421,59 @@ class FmaLotFabrication(models.Model):
     # ------------------------------------------------------------------
     # Generation des ordres de fabrication
     # ------------------------------------------------------------------
+    devis_confirme = fields.Boolean(
+        string="Commande confirmée",
+        compute="_compute_devis_confirme",
+        help="Au moins une commande du lot est confirmée — ou le lot n'en a "
+        "aucune, parce qu'il a été saisi à la main.",
+    )
+
+    @api.depends("line_ids.order_id.state")
+    def _compute_devis_confirme(self):
+        """Une seule commande confirmee suffit.
+
+        C'est deja la regle de ``sale_order._confirmer_lots`` : un lot peut
+        couvrir plusieurs commandes d'un meme chantier, et la premiere
+        confirmee l'engage. On ne va pas en appliquer une seconde ici.
+
+        UN LOT SANS COMMANDE RESTE LIBRE. Il a ete saisi a la main, il n'y a
+        pas de devis a confirmer, et le bloquer rendrait la saisie manuelle
+        impossible.
+
+        Calcul NON STOCKE : l'export Power BI lit sale.order et le lot
+        colonne par colonne, et une colonne de plus y apparaitrait sans que
+        personne l'ait demandee.
+        """
+        for lot in self:
+            commandes = lot.line_ids.order_id
+            lot.devis_confirme = (
+                not commandes or any(c.state == "sale" for c in commandes))
+
     def action_generate_orders(self):
         """Genere 1 OF Debit + N OF Assemblage pour chaque lot.
 
         Idempotent : les OF deja generes (et non annules) ne sont pas
         recrees, ce qui permet de relancer le bouton apres avoir ajoute une
         menuiserie au lot.
+
+        RIEN NE PART AVANT LA COMMANDE. Le bouton etait visible des l'import,
+        devis non signe : on pouvait lancer des OF et des ACHATS sur un
+        devis. Le controle est ici et pas seulement dans la vue — un bouton
+        masque n'empeche ni une action serveur, ni une autre vue, ni un appel
+        depuis un autre module.
         """
+        a_confirmer = self.filtered(lambda l: not l.devis_confirme)
+        if a_confirmer:
+            lot = a_confirmer[0]
+            raise UserError(_(
+                "Le lot %(lot)s ne peut pas générer ses OF : sa commande "
+                "%(commandes)s n'est pas encore confirmée.\n\n"
+                "Confirmez le devis d'abord : le lot sera confirmé avec lui.",
+                lot=lot.display_name,
+                commandes=", ".join(
+                    lot.line_ids.order_id.mapped("name")) or "—",
+            ))
+
         for lot in self:
             if lot.state == "cancel":
                 raise UserError(

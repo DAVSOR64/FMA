@@ -201,7 +201,14 @@
     # _metres_par_article_de_profile, qui rend le detail par article et NOMME
     # les lignes qu'il n'a pas su mesurer ; _metres_de_profile n'en fait plus
     # que la somme, resultat inchange.
-    "version": "19.0.1.120.2",
+    # 1.120.3 : « Generer les OF » refuse de partir tant qu'aucune commande
+    # du lot n'est confirmee. Le bouton etait visible des l'import, devis non
+    # signe : on pouvait lancer des ordres de fabrication ET DES ACHATS sur
+    # un devis que le client n'avait pas rendu. Le controle est dans
+    # action_generate_orders, pas seulement dans la vue : un bouton masque
+    # n'empeche ni une action serveur ni un appel venu d'ailleurs. Un lot
+    # sans commande — saisi a la main — reste libre.
+    "version": "19.0.1.120.3",
     "category": "Manufacturing",
     "summary": "Mise en lot des menuiseries : commerce (devis) -> production (OF debit + OF assemblage)",
     "description": """

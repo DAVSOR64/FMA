@@ -31,9 +31,10 @@
                 <header>
                     <button name="action_confirm" type="object" string="Confirmer"
                             class="btn-primary" invisible="state != 'draft'"/>
+                    <field name="devis_confirme" invisible="1"/>
                     <button name="action_generate_orders" type="object"
                             string="Generer les OF" class="btn-primary"
-                            invisible="state not in ('draft', 'confirmed')"
+                            invisible="state not in ('draft', 'confirmed') or not devis_confirme"
                             help="Cree 1 OF de debit pour le lot et 1 OF d'assemblage par menuiserie."/>
                     <button name="action_generate_orders" type="object"
                             string="Completer les OF"
@@ -74,6 +75,17 @@
                     <field name="state" widget="statusbar"
                            statusbar_visible="draft,confirmed,progress,done"/>
                 </header>
+
+                <!--
+                    Dire pourquoi le bouton n'est pas la. Un bouton qui
+                    disparait sans explication se lit comme une panne : on
+                    cherche le droit manquant, on redemarre, on appelle.
+                -->
+                <div class="alert alert-info" role="alert"
+                     invisible="devis_confirme or state not in ('draft', 'confirmed')">
+                    <b>Devis non confirmé :</b> les OF pourront être générés
+                    une fois la commande confirmée.
+                </div>
                 <sheet>
                     <div class="oe_button_box" name="button_box">
                         <button name="action_view_productions" type="object"
