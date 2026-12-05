@@ -174,7 +174,11 @@
     # aucune mise a jour : le code arriverait sans sa colonne
     # date_besoin_matiere, et la migration ne serait jamais franchie. D'ou ce
     # bond, et le renommage du repertoire de migration en 19.0.1.60.10.
-    "version": "19.0.1.60.10",
+    # 1.60.11 : 1.60.10 est parti en urgence sur une autre branche — deux
+    # clients homonymes qui bloquaient l'import en production. On passe
+    # au-dessus, et le repertoire de migration suit : une migration ne se
+    # joue qu'au passage de SON numero.
+    "version": "19.0.1.60.11",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """
