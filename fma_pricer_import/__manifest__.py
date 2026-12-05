@@ -185,16 +185,21 @@
     # NOTE DE NUMEROTATION : la consigne prevoyait 1.60.5, deja pris par la
     # branche fix-nomenclature-debit (1.60.5 a 1.60.8). On passe au-dessus
     # pour que les deux lignees puissent fusionner dans n'importe quel ordre.
-    # 1.60.10 : numero de livraison de tout ce qui precede (1.60.5 a
-    # 1.60.8, ecrits avant que la branche « manques sur le devis » ne prenne
-    # 1.60.9 sur main). Un numero INFERIEUR a celui deja en base ne joue
-    # aucune mise a jour : le code arriverait sans sa colonne
-    # date_besoin_matiere, et la migration ne serait jamais franchie. D'ou ce
-    # bond, et le renommage du repertoire de migration en 19.0.1.60.10.
-    # 1.60.11 : 1.60.10 est parti en urgence sur une autre branche — deux
-    # clients homonymes qui bloquaient l'import en production. On passe
-    # au-dessus, et le repertoire de migration suit : une migration ne se
-    # joue qu'au passage de SON numero.
+    # 1.60.10 : l'action imbriquee dans la notification d'import incomplet
+    # porte « views ». Rendue telle quelle par la notification, elle n'est
+    # pas normalisee comme l'est une action rendue par un bouton : sans ce
+    # couple, le client lit `undefined.map` et l'import s'arrete sur
+    # « Cannot read properties of undefined (reading 'map') ». Partie en
+    # urgence avec le correctif des clients homonymes.
+    # 1.60.11 : numero de livraison de tout ce qui precede depuis 1.60.5 —
+    # le besoin matiere date, les nomenclatures de debit modifiees, le
+    # bouton de reprise et le blocage de la generation. Ces entrees ont ete
+    # ecrites avant que « manques sur le devis » (1.60.9) puis le correctif
+    # d'urgence (1.60.10) ne partent sur main. Un numero INFERIEUR a celui
+    # deja en base ne joue AUCUNE mise a jour : le code arriverait sans sa
+    # colonne date_besoin_matiere, et la migration ne serait jamais
+    # franchie. D'ou ce bond, et le repertoire de migration renomme en
+    # 19.0.1.60.11 — une migration ne se joue qu'au passage de SON numero.
     "version": "19.0.1.60.11",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",

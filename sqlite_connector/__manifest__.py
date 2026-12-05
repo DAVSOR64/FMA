@@ -53,7 +53,14 @@
     # vitrage, un panneau est systematiquement pose en atelier. Le repli
     # donnait deja chariot, mais en journalisant une non-conformite
     # « (vide) » par panneau et par import, la ou le vide est la norme.
-    "version": "19.0.1.21.0",
+    # 1.21.1 : deux clients homonymes ne font plus echouer l'import. Le
+    # rapprochement se fait par le NOM : quand deux fiches le portent,
+    # `filtered` rendait deux enregistrements et la lecture de `part.id`
+    # levait « Expected singleton » — l'import entier s'arretait, sans dire
+    # lequel des deux etait en cause (SAV A26-12-10852, 04/12/2026). On
+    # retient le premier et on le journalise : un doublon de fiche se
+    # corrige sur les fiches, pas en refusant d'importer.
+    "version": "19.0.1.21.1",
     "description": """
 
     """,
