@@ -168,6 +168,23 @@
     # et on achetrait autre chose que ce que le bureau d'etudes vient de
     # corriger. Un lot qui a deja son OF de debit n'est pas bloque — on
     # relance souvent ce bouton pour un assemblage ajoute.
+    # 1.60.9 : les manques d'import se lisent sur le DEVIS, et plus
+    # seulement sur le lot. L'equipe methodes n'ouvre le lot qu'au moment de
+    # generer les OF : elle decouvrait le manque quand la confirmation etait
+    # refusee, nomenclature deja terminee. Meme bandeau en haut du devis,
+    # filtre « Import incomplet » et ligne en orange dans la liste. Les deux
+    # champs sont CALCULES NON STOCKES : l'export Power BI lit sale.order
+    # colonne par colonne, et une colonne de plus y apparaitrait sans que
+    # personne l'ait demandee.
+    #
+    # Et l'import lui-meme y ramene : un fichier qui laisse un lot
+    # incomplet rend desormais la main sur le DEVIS, avec une notification
+    # collante, au lieu d'ouvrir le journal du connecteur. Le journal reste
+    # a un clic par le bouton « Imports Pricer ».
+    #
+    # NOTE DE NUMEROTATION : la consigne prevoyait 1.60.5, deja pris par la
+    # branche fix-nomenclature-debit (1.60.5 a 1.60.8). On passe au-dessus
+    # pour que les deux lignees puissent fusionner dans n'importe quel ordre.
     # 1.60.10 : numero de livraison de tout ce qui precede (1.60.5 a
     # 1.60.8, ecrits avant que la branche « manques sur le devis » ne prenne
     # 1.60.9 sur main). Un numero INFERIEUR a celui deja en base ne joue
