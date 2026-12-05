@@ -161,7 +161,12 @@
     # NOTE DE NUMEROTATION : la consigne prevoyait 1.60.5, deja pris par la
     # branche fix-nomenclature-debit (1.60.5 a 1.60.8). On passe au-dessus
     # pour que les deux lignees puissent fusionner dans n'importe quel ordre.
-    "version": "19.0.1.60.9",
+    # 1.60.10 : l'action imbriquee dans la notification d'import incomplet
+    # porte « views ». Rendue telle quelle par la notification, elle n'est
+    # pas normalisee comme l'est une action rendue par un bouton : sans ce
+    # couple, le client lit `undefined.map` et l'import s'arrete sur
+    # « Cannot read properties of undefined (reading 'map') ».
+    "version": "19.0.1.60.10",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """

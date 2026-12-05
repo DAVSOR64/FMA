@@ -150,6 +150,16 @@ class FmaPricerImportWizard(models.TransientModel):
                         "name": _("Devis"),
                         "res_model": "sale.order",
                         "res_id": order.id,
+                        # « views » EXPLICITE, et ce n'est pas du zele.
+                        # Une action rendue directement par un bouton est
+                        # normalisee par le client avant d'etre jouee ;
+                        # celle-ci ne l'est pas, elle est jouee telle quelle
+                        # par la notification. Sans « views »,
+                        # _preprocessAction lit `undefined.map` et l'import
+                        # s'arrete sur « Cannot read properties of undefined
+                        # (reading 'map') » — constate sur la staging le
+                        # 04/12/2026, a l'import d'une affaire incomplete.
+                        "views": [[False, "form"]],
                         "view_mode": "form",
                         "target": "current",
                     },
