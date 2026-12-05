@@ -211,7 +211,17 @@
     # migration est donc renomme en 19.0.1.63.1 : une migration ne se joue
     # qu'au passage de SON numero, et ce numero differe d'une branche a
     # l'autre.
-    "version": "19.0.1.63.1",
+    # 1.60.10 : l'action imbriquee dans la notification d'import incomplet
+    # porte « views ». Rendue telle quelle par la notification, elle n'est
+    # pas normalisee comme l'est une action rendue par un bouton : sans ce
+    # couple, le client lit `undefined.map` et l'import s'arrete sur
+    # « Cannot read properties of undefined (reading 'map') ».
+    # 1.63.2 : reprise sur cette lignee du correctif d'urgence parti en
+    # production (1.60.10 la-bas) : l'action imbriquee dans la notification
+    # d'import incomplet porte « views ». Sans elle, le client lit
+    # `undefined.map` et l'import s'arrete — constate sur cette staging le
+    # 04/12/2026.
+    "version": "19.0.1.63.2",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """

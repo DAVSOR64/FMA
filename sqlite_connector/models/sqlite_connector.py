@@ -265,6 +265,37 @@ class SqliteConnector(models.Model):
             return root
         return self.env['product.category'].search([('parent_id', '=', False)], limit=1)
 
+    def _partenaire_par_nom(self, res_partners, nom):
+        """Le client que ce nom designe, UN SEUL, ou un jeu vide.
+
+        LE RAPPROCHEMENT SE FAIT PAR LE NOM, et deux clients peuvent porter
+        le meme. ``filtered`` rendait alors deux enregistrements, et la
+        premiere lecture de ``part.id`` levait « Expected singleton:
+        res.partner(49472, 55827) » — l'import entier echouait, sans que rien
+        ne dise lequel des deux homonymes etait en cause. Constate en
+        production sur le SAV A26-12-10852 le 04/12/2026.
+
+        On prend le PREMIER, par identifiant, et on le DIT dans le journal :
+        choisir au hasard entre deux clients est un probleme de donnees, pas
+        d'import, et il se corrige sur les fiches — pas ici. Mieux vaut une
+        affaire importee sur le mauvais homonyme, visible et corrigeable,
+        qu'un import qui refuse de partir.
+        """
+        nom = (nom or "").strip()
+        if not nom:
+            return res_partners.browse()
+        trouves = res_partners.filtered(lambda p: p.name == nom)
+        if len(trouves) > 1:
+            retenu = trouves.sorted("id")[0]
+            self.log_request(
+                "Client « %s » : %s fiches portent ce nom (%s). "
+                "La premiere est retenue (id %s) — a dedoublonner."
+                % (nom, len(trouves), ", ".join(str(i) for i in trouves.ids),
+                   retenu.id),
+                nom, 'Project Data')
+            return retenu
+        return trouves
+
     def export_data_from_db(self):
         articles = []
         profiles = []
@@ -1763,7 +1794,7 @@ class SqliteConnector(models.Model):
                     if BP == 'BPA':
                         proj = proj + '_BPA'
                         
-                part = res_partners.filtered(lambda p: p.name == row[2])
+                part = self._partenaire_par_nom(res_partners, row[2])
                 pro = self.env['product.product'].search([('default_code', '=', refart)], limit=1)
                 warehouse = False
                 warehouse = False
@@ -1865,7 +1896,7 @@ class SqliteConnector(models.Model):
                     if BP == 'BPA':
                         proj = proj + '_BPA'
                     data = data1 + [proj,0, 1,proj,etiana]
-                    part = res_partners.filtered(lambda p: p.name == row[2])
+                    part = self._partenaire_par_nom(res_partners, row[2])
                     pro = self.env['product.product'].search([('default_code', '=', proj)], limit=1)
                     warehouse = False
                     if data1[10]:

@@ -79,7 +79,19 @@
     # n'est pas repris (decision du 29/11/2026). Le nouveau champ
     # fma_site_production n'a PAS de defaut : en l'absence du fichier, c'est
     # l'etiquette commerciale qui dit le site, comme avant.
-    "version": "19.0.1.24.0",
+    # 1.21.1 : deux clients homonymes ne font plus echouer l'import. Le
+    # rapprochement se fait par le NOM : quand deux fiches le portent,
+    # `filtered` rendait deux enregistrements et la lecture de `part.id`
+    # levait « Expected singleton » — l'import entier s'arretait, sans dire
+    # lequel des deux etait en cause (SAV A26-12-10852, 04/12/2026). On
+    # retient le premier et on le journalise : un doublon de fiche se
+    # corrige sur les fiches, pas en refusant d'importer.
+    # 1.24.1 : reprise sur cette lignee du correctif d'urgence parti en
+    # production (1.21.1 la-bas) : deux clients homonymes ne font plus
+    # echouer l'import. Le rapprochement se fait par le NOM ; quand deux
+    # fiches le portent, la lecture de part.id levait « Expected
+    # singleton ». On retient le premier et on le journalise.
+    "version": "19.0.1.24.1",
     "description": """
 
     """,
