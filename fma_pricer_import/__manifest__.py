@@ -214,7 +214,17 @@
     #     ecriture ulterieure repousse apres la modification. Il est
     #     desormais offert des que la reprise a un sens : lot vivant, pas
     #     encore d'OF de debit.
-    "version": "19.0.1.60.12",
+    # 1.60.13 : « Generer les OF » reprend les nomenclatures de debit tout
+    # seul. Le metier corrige les nomenclatures puis genere : le bouton
+    # intermediaire etait une etape de plus, et le blocage qui l'imposait
+    # reposait sur une detection PAR DATES qui se trompe sur les lots
+    # migres. La reprise compare desormais les nomenclatures au besoin
+    # matiere lui-meme, juste quelle que soit la date, et tourne a chaque
+    # generation. Tolerance portee a 1 cm par article, et plus aucun message
+    # poste quand rien ne bouge : sinon le fil du lot deviendrait illisible.
+    # Une nomenclature illisible n'arrete plus la generation — elle est
+    # signalee, et on continue.
+    "version": "19.0.1.60.13",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """

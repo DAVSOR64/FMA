@@ -76,8 +76,8 @@
                 <div class="alert alert-warning" role="alert"
                      invisible="not debit_bom_modifiee or production_debit_id">
                     <b>Nomenclatures de débit modifiées après l'import :</b>
-                    l'OF de débit et les achats ne les reprendront pas, ils
-                    suivent l'onglet Besoin matière.
+                    elles seront reprises dans le besoin matière à la
+                    génération des OF.
                     <field name="debit_bom_modifiee_detail" readonly="1"
                            nolabel="1"/>
                     <button name="action_reprendre_nomenclatures_debit"
