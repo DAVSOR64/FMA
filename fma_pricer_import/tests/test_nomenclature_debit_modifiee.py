@@ -1,17 +1,23 @@
 # -*- coding: utf-8 -*-
-"""Nomenclature de debit modifiee apres l'import : alerte, reprise, blocage.
+"""Nomenclature de debit modifiee apres l'import : alerte et reprise.
 
 CE QUE CES TESTS GARDENT. L'OF de debit ne lit pas les nomenclatures
 « -DEB » : il consomme les barres du besoin matiere. Une nomenclature
-corrigee apres l'import ne change donc rien, et c'est ce silence qui a
-coute l'affaire A26-08-03472.
+corrigee apres l'import ne changeait donc rien, et c'est ce silence qui a
+coute l'affaire A26-08-03472. La reprise fait le report, et elle tourne
+desormais d'elle-meme a chaque generation d'OF.
+
+DEUX RISQUES SYMETRIQUES, ET LES DEUX SONT EPROUVES ICI : ne pas
+reprendre ce qui a change, et toucher un lot ou rien n'a bouge. Le second
+compte autant depuis que la reprise est automatique — un lot reecrit pour
+rien, ou un fil noye de messages, et plus personne ne les lit.
 
 CE QU'ILS NE FONT PAS, ET POURQUOI. Ils ne lancent pas « Generer les OF »
 jusqu'au bout. Cette action a besoin des entrepots, des types d'operation
 et des ateliers FMA tels qu'ils sont configures chez le client ; un test
-qui les recreerait mesurerait surtout sa propre mise en scene. On verifie
-donc le GARDE — _nomenclatures_debit_modifiees, qui decide — et le refus
-effectif par UserError. Le passage complet se controle sur la staging.
+qui les recreerait mesurerait surtout sa propre mise en scene. On eprouve
+donc _reprendre_nomenclatures_debit, que la generation appelle en tete.
+Le passage complet se controle sur la staging.
 """
 from datetime import timedelta
 
@@ -97,8 +103,12 @@ class TestNomenclatureDebitModifiee(TransactionCase):
         self.assertEqual(self.lot._nomenclatures_debit_modifiees(), {})
         self.assertFalse(self.lot.debit_bom_modifiee)
 
-    def test_modification_detectee_et_generation_bloquee(self):
-        """7 m ajoutes a la nomenclature : l'alerte sort, le bouton refuse."""
+    def test_modification_detectee_et_reprise_a_la_generation(self):
+        """7 m ajoutes : l'alerte sort, et la generation reprend le besoin.
+
+        Elle ne bloque plus. Le metier corrige la nomenclature puis clique
+        sur « Generer les OF » : c'est a ce moment-la que le report se
+        fait."""
         self.bom.write({"bom_line_ids": [(0, 0, {
             "product_id": self.autre_profile.id,
             "product_qty": 7.0,
@@ -107,8 +117,41 @@ class TestNomenclatureDebitModifiee(TransactionCase):
         self.lot.invalidate_recordset()
         self.assertTrue(self.lot.debit_bom_modifiee)
         self.assertIn(self.ensemble, self.lot._nomenclatures_debit_modifiees())
-        with self.assertRaises(UserError):
-            self.lot.action_generate_orders()
+
+        # La generation complete demande les entrepots et les ateliers du
+        # client : on eprouve la reprise, qui est tout ce que ce correctif
+        # ajoute en tete de action_generate_orders.
+        rapport, refus = self.lot._reprendre_nomenclatures_debit()
+        self.assertTrue(rapport, "le besoin matiere doit avoir ete repris")
+        self.assertEqual(self.lot._nomenclatures_debit_modifiees(), {})
+
+    def test_lot_sans_modification_nest_pas_touche(self):
+        """Rien n'a change : aucune ligne reecrite, aucun message poste.
+
+        La reprise tourne a chaque generation d'OF. Si elle laissait une
+        trace a chaque fois, le fil du lot deviendrait illisible et on
+        cesserait de le lire."""
+        avant = {
+            l.id: (l.product_qty, l.debit_length)
+            for l in self.lot.material_line_ids
+        }
+        messages_avant = self.env["mail.message"].search_count([
+            ("model", "=", "fma.lot.fabrication"),
+            ("res_id", "=", self.lot.id),
+        ])
+
+        rapport, refus = self.lot._reprendre_nomenclatures_debit()
+        self.assertFalse(rapport)
+        self.assertFalse(refus)
+        for ligne in self.lot.material_line_ids:
+            self.assertEqual(
+                (ligne.product_qty, ligne.debit_length), avant[ligne.id])
+        self.assertEqual(
+            self.env["mail.message"].search_count([
+                ("model", "=", "fma.lot.fabrication"),
+                ("res_id", "=", self.lot.id),
+            ]),
+            messages_avant, "aucun message ne doit avoir ete poste")
 
     def test_reprise_ajoute_des_barres_entieres(self):
         """+7 m par ensemble, 2 ensembles : 14 m, soit 3 barres de 6,5 m.
