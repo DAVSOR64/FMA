@@ -237,6 +237,23 @@ class FmaLotFabrication(models.Model):
     #: sur une barre de six metres, c'est du bruit de conversion.
     TOLERANCE_METRE = 0.001
 
+    of_debit_actif = fields.Boolean(
+        string="OF de débit actif",
+        compute="_compute_of_debit_actif",
+        help="Un OF de débit ni terminé ni annulé existe : ses composants "
+        "sont figés, le besoin matière ne se reprend plus.",
+    )
+
+    @api.depends("production_ids.lot_production_type", "production_ids.state")
+    def _compute_of_debit_actif(self):
+        """Pour la vue seulement — le bouton s'affiche tant qu'il sert.
+
+        Non stocke : il se lit sur les ordres, qui portent deja l'etat, et
+        l'export Power BI lit le lot colonne par colonne.
+        """
+        for lot in self:
+            lot.of_debit_actif = bool(lot._of_debit_actif())
+
     def action_reprendre_nomenclatures_debit(self):
         """Reporte les nomenclatures de debit dans le besoin matiere du lot.
 
@@ -271,7 +288,8 @@ class FmaLotFabrication(models.Model):
                 "reprendre le besoin matière.", debit.display_name))
 
         besoin, refus = self._besoin_des_nomenclatures_debit()
-        rapport, refus_barres = self._appliquer_besoin_nomenclatures(besoin)
+        rapport, refus_barres = self._appliquer_besoin_nomenclatures(
+            besoin, mesurable=not refus)
 
         self.date_besoin_matiere = fields.Datetime.now()
         self._rendre_compte_reprise(rapport, refus + refus_barres)
@@ -297,8 +315,12 @@ class FmaLotFabrication(models.Model):
                 besoin[profile] = besoin.get(profile, 0.0) + metres * facteur
         return besoin, refus
 
-    def _appliquer_besoin_nomenclatures(self, besoin):
-        """Ecrit l'ecart dans le besoin matiere. Rend (rapport, refus)."""
+    def _appliquer_besoin_nomenclatures(self, besoin, mesurable=True):
+        """Ecrit l'ecart dans le besoin matiere. Rend (rapport, refus).
+
+        ``mesurable`` dit si TOUTES les nomenclatures du lot ont pu etre
+        lues. Quand l'une resiste, on ne retire rien : voir plus bas.
+        """
         self.ensure_one()
         Ligne = self.env["fma.lot.material.line"]
         par_article = {l.product_id: l for l in self.material_line_ids}
@@ -347,6 +369,54 @@ class FmaLotFabrication(models.Model):
                 "%(mav).3f → %(map).3f m",
                 article=profile.display_name,
                 bav=avant, bap=barres, mav=importe, map=metres))
+
+        # LES PROFILES RETIRES DES NOMENCLATURES.
+        #
+        # La boucle ci-dessus ne parcourt que ce que les nomenclatures
+        # DISENT. Un profile qu'on en a retire n'y figure plus : ses barres
+        # restaient donc au besoin matiere, et de la dans l'OF de debit et
+        # dans les achats. Constate sur A24-01-00212/2 — CZ20007 et FZ16561
+        # supprimes des nomenclatures, toujours commandes.
+        #
+        # ON NE RETIRE RIEN SI UNE NOMENCLATURE N'EST PAS MESURABLE. Un
+        # article absent de `besoin` peut alors l'etre parce qu'on n'a pas su
+        # lire sa ligne, et non parce qu'on l'a supprime. Entre retirer a
+        # tort et laisser en trop, on laisse : une barre en trop se voit au
+        # magasin, une barre manquante arrete la scie.
+        if not mesurable:
+            refus.append(_(
+                "Retraits non faits : une nomenclature n'est pas mesurable. "
+                "Un profilé absent peut l'être faute de lecture, et non "
+                "parce qu'il a été supprimé."))
+            return rapport, refus
+
+        # SEULES LES LIGNES QUI VIENNENT DE L'IMPORT. Une ligne ajoutee a la
+        # main n'a pas de debit_length : personne ne l'a deduite d'un plan de
+        # coupe, et ce n'est pas a nous de la defaire.
+        retires = self.material_line_ids.filtered(
+            lambda l: l.product_id not in besoin and l.debit_length > 0)
+        for ligne in retires:
+            profile = ligne.product_id
+            longueur = ligne.bar_length or (
+                profile.x_studio_longueur_m
+                if "x_studio_longueur_m" in profile._fields else 0.0) or 0.0
+            if not longueur:
+                refus.append(_(
+                    "%(article)s : retiré des nomenclatures, mais sa longueur "
+                    "de barre est inconnue. Ses barres restent en place.",
+                    article=profile.display_name))
+                continue
+            avant = ligne.product_qty
+            barres = max(
+                0.0, avant - math.floor(ligne.debit_length / longueur))
+            nom = profile.display_name
+            if barres <= 0:
+                ligne.unlink()
+            else:
+                ligne.write({"product_qty": barres, "debit_length": 0.0})
+            rapport.append(_(
+                "%(article)s : retiré des nomenclatures, %(bav)s → %(bap)s "
+                "barre(s)", article=nom, bav=avant, bap=barres))
         return rapport, refus
 
     def _rendre_compte_reprise(self, rapport, refus):

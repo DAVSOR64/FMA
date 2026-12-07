@@ -155,6 +155,56 @@ class TestNomenclatureDebitModifiee(TransactionCase):
         self.assertEqual(ligne.product_qty, avant - 1.0)
         self.assertAlmostEqual(ligne.debit_length, 13.0, places=3)
 
+    def test_profile_retire_de_la_nomenclature_quitte_le_besoin(self):
+        """Un profile retire des nomenclatures ne doit plus etre achete.
+
+        Deux barres de 6,5 m couvrent les 13 m que la nomenclature demandait :
+        les deux sont liberees, et la ligne disparait."""
+        ligne = self._ligne_matiere(self.profile)
+        ligne.write({"product_qty": 2.0, "debit_length": 13.0})
+        self.bom.bom_line_ids.unlink()
+        self._dater(self.lot)
+
+        self.lot.action_reprendre_nomenclatures_debit()
+        self.assertFalse(
+            self._ligne_matiere(self.profile),
+            "le profile n'est plus dans aucune nomenclature : "
+            "ses barres n'ont plus de raison d'etre achetees")
+
+    def test_retrait_partiel_ne_libere_que_les_barres_entieres(self):
+        """10 m rendus sur des barres de 6,5 m : une seule se libere.
+
+        La barre entamee reste : le plan de coupe du pricer la prevoyait,
+        et la retirer laisserait la scie sans matiere."""
+        ligne = self._ligne_matiere(self.profile)
+        ligne.write({"product_qty": 2.0, "debit_length": 10.0})
+        self.bom.bom_line_ids.unlink()
+        self._dater(self.lot)
+
+        self.lot.action_reprendre_nomenclatures_debit()
+        ligne = self._ligne_matiere(self.profile)
+        self.assertTrue(ligne, "une barre reste, la ligne aussi")
+        self.assertEqual(ligne.product_qty, 1.0)
+        self.assertEqual(ligne.debit_length, 0.0)
+
+    def test_ligne_ajoutee_a_la_main_nest_pas_touchee(self):
+        """Sans debit_length, elle ne vient pas d'un plan de coupe."""
+        main = self.env["fma.lot.material.line"].create({
+            "lot_id": self.lot.id,
+            "product_id": self.autre_profile.id,
+            "product_qty": 3.0,
+            "product_uom_id": self.metre.id,
+            "bar_length": 6.5,
+            "debit_length": 0.0,
+            "note": "Ajoute a la main",
+        })
+        self.bom.bom_line_ids.unlink()
+        self._dater(self.lot)
+
+        self.lot.action_reprendre_nomenclatures_debit()
+        self.assertTrue(main.exists(), "une ligne manuelle ne se defait pas")
+        self.assertEqual(main.product_qty, 3.0)
+
     def test_of_de_debit_actif_interdit_la_reprise(self):
         """Les composants sont figes : la reprise n'a plus de sens."""
         ordre = self.env["mrp.production"].create({

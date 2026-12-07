@@ -15,13 +15,36 @@
                 manque n'est pas leve ou assume.
             -->
             <xpath expr="//header" position="inside">
+                <!--
+                    DEUX BOUTONS, UNE SEULE ACTION, DES CONDITIONS
+                    COMPLEMENTAIRES. Le bouton ne doit pas dependre de
+                    l'alerte : la migration 19.0.1.60.11 a date le besoin
+                    matiere des lots existants sur leur write_date, et toute
+                    ecriture ulterieure sur le lot — ordonnancement,
+                    confirmation — repousse cette date APRES la modification
+                    de nomenclature. L'alerte ne se leve alors pas, et le
+                    bouton restait cache sur les lots qui en avaient le plus
+                    besoin.
+
+                    Il est donc offert des que la reprise a un sens : lot
+                    vivant, pas encore d'OF de debit. En avant quand il y a
+                    quelque chose a reprendre, en retrait sinon.
+                -->
+                <field name="of_debit_actif" invisible="1"/>
+                <button name="action_reprendre_nomenclatures_debit"
+                        type="object" class="btn-primary"
+                        string="Reprendre les nomenclatures de débit"
+                        groups="mrp.group_mrp_user"
+                        invisible="not debit_bom_modifiee or of_debit_actif or state in ('done', 'cancel')"
+                        confirm="Le besoin matière du lot va être recalculé depuis les nomenclatures de débit. Continuer ?"
+                        help="Reporte les nomenclatures des ensembles débités dans l'onglet Besoin matière, que l'OF de débit consomme réellement."/>
                 <button name="action_reprendre_nomenclatures_debit"
                         type="object"
                         string="Reprendre les nomenclatures de débit"
                         groups="mrp.group_mrp_user"
-                        invisible="not debit_bom_modifiee or production_debit_id"
+                        invisible="debit_bom_modifiee or of_debit_actif or state in ('done', 'cancel')"
                         confirm="Le besoin matière du lot va être recalculé depuis les nomenclatures de débit. Continuer ?"
-                        help="Reporte les nomenclatures des ensembles débités dans l'onglet Besoin matière, que l'OF de débit consomme réellement."/>
+                        help="Aucune modification n'est détectée, mais la détection repose sur une date qui a pu être repoussée. En cas de doute, reprenez : l'opération est sans effet si rien n'a changé."/>
                 <button name="action_ignore_import_issues" type="object"
                         string="Ignorer les manques"
                         invisible="not import_incomplete or state != 'draft'"

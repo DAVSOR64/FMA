@@ -221,7 +221,21 @@
     # d'import incomplet porte « views ». Sans elle, le client lit
     # `undefined.map` et l'import s'arrete — constate sur cette staging le
     # 04/12/2026.
-    "version": "19.0.1.63.2",
+    # 1.63.3 : reprise des nomenclatures de debit — les profiles supprimes
+    # sont retires, et le bouton reste disponible avant l'OF de debit.
+    # Deux trous du premier correctif, constates sur A24-01-00212/2 :
+    #   - un profile RETIRE d'une nomenclature n'y figure plus, donc la
+    #     reprise ne le voyait pas : ses barres restaient au besoin matiere,
+    #     dans l'OF de debit et dans les achats (CZ20007, FZ16561). On
+    #     parcourt desormais aussi les lignes absentes des nomenclatures.
+    #     Rien n'est retire si une nomenclature resiste a la mesure : un
+    #     absent peut l'etre faute de lecture.
+    #   - le bouton ne s'affichait que sur alerte, or la migration a date le
+    #     besoin matiere des lots existants sur leur write_date, qu'une
+    #     ecriture ulterieure repousse apres la modification. Il est
+    #     desormais offert des que la reprise a un sens : lot vivant, pas
+    #     encore d'OF de debit.
+    "version": "19.0.1.63.3",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """
