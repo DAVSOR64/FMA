@@ -383,8 +383,69 @@ class WorkorderChargeCache(models.Model):
                 return val
         return False
 
+    def _get_wo_date_end(self, wo):
+        """Fin planifiée de l'opération, ou False.
+
+        C'est la fin du cycle : posée par le moteur des cycles pour les lots
+        (fma_lot_cycle), par le rétroplanning macro pour les autres ordres.
+        """
+        return getattr(wo, 'date_finished', False) or False
+
+    def _repartir_sur_fenetre(self, charge_heures, heures_par_jour):
+        """Répartit une charge sur une fenêtre de jours, AU PRORATA.
+
+        ``heures_par_jour`` est le ``{jour: heures calendrier}`` déjà réduit
+        à la fenêtre début → fin. Rend ``{jour: heures}``.
+
+        AU PRORATA DES HEURES CALENDRIER, et non à parts égales : deux jours
+        pleins reçoivent la même chose, mais un vendredi court reçoit moins,
+        ce qui est la seule répartition qui ne crée pas de fausse surcharge
+        en fin de semaine.
+
+        LE DERNIER JOUR REÇOIT LE RESTE. Six heures sur trois jours donnent
+        trois fois deux heures ; sur sept jours, la division ne tombe pas
+        juste, et c'est le dernier qui absorbe les centièmes. La somme rendue
+        vaut donc EXACTEMENT la charge reçue.
+
+        Fonction pure : aucun accès base, pour qu'elle se teste seule.
+        """
+        if not heures_par_jour or charge_heures <= 0:
+            return {}
+        jours = sorted(heures_par_jour)
+        total = sum(heures_par_jour.values())
+
+        repartition, attribue = {}, 0.0
+        for jour in jours[:-1]:
+            if total > 0:
+                part = charge_heures * heures_par_jour[jour] / total
+            else:
+                # Aucun jour ne porte d'heures : à parts égales, faute de
+                # mieux. Le cas n'arrive que sur un calendrier incohérent.
+                part = charge_heures / len(jours)
+            repartition[jour] = part
+            attribue += part
+        repartition[jours[-1]] = charge_heures - attribue
+        return repartition
+
     def refresh(self):
-        """Recalcule la charge depuis les workorders actifs - RÉPARTITION JOUR PAR JOUR"""
+        """Recalcule la charge depuis les workorders actifs.
+
+        LA CHARGE SUIT LA FENÊTRE DÉBUT → FIN DE L'OPÉRATION. Six heures de
+        montage sur un cycle de trois jours valent deux heures par jour, et
+        non six heures le premier puis rien. Les tableaux « Capacité vs
+        charge » lisaient six heures au premier jour parce que ce calcul ne
+        regardait que la date de DÉBUT et remplissait ensuite au plus tôt,
+        jusqu'à la capacité de chaque journée.
+
+        PAS DE PLAFOND sur cette fenêtre : si l'opération demande plus
+        d'heures que la fenêtre n'en offre, la surcharge DOIT se voir sur ces
+        jours-là. C'est le principe même des cycles — un cycle trop court se
+        lit dans le rouge, il ne se dilue pas sur les jours suivants.
+
+        LE REMPLISSAGE AU PLUS TÔT RESTE, en repli : sans date de fin, ou
+        avec une fin antérieure au début, on ne sait rien de la fenêtre et
+        l'ancien comportement vaut mieux qu'une invention.
+        """
         self.search([]).unlink()
 
         # Odoo 17 : les WOs planifiés ont date_planned_start, pas forcément date_start
@@ -502,7 +563,49 @@ class WorkorderChargeCache(models.Model):
                     })
                     continue
 
-                # RÉPARTITION JOUR PAR JOUR — journées complètes, plafonnées à la capa du calendrier
+                # LA FENÊTRE DE L'OPÉRATION : début → fin planifiés.
+                #
+                # La fin se lit dans le fuseau du calendrier du poste, comme
+                # les intervalles : les jours de heures_calendrier_par_jour
+                # sont des jours LOCAUX, et comparer une date UTC à ceux-là
+                # décalerait la fenêtre d'un jour en fin de soirée.
+                try:
+                    tz_poste = pytz.timezone(calendar.tz or 'UTC')
+                except Exception:
+                    tz_poste = pytz.UTC
+                date_fin_operation = self._get_wo_date_end(wo)
+                date_fin = False
+                if date_fin_operation:
+                    date_fin = self._to_utc(
+                        date_fin_operation).astimezone(tz_poste).date()
+
+                fenetre = {}
+                if date_fin and date_fin >= date_debut:
+                    fenetre = {
+                        jour: heures
+                        for jour, heures in heures_calendrier_par_jour.items()
+                        if date_debut <= jour <= date_fin
+                    }
+
+                if fenetre:
+                    for jour, heures in sorted(
+                            self._repartir_sur_fenetre(
+                                charge_restante_totale, fenetre).items()):
+                        if heures <= 0:
+                            continue
+                        vals_list.append({
+                            'workorder_id': wo.id,
+                            'workcenter_id': wo.workcenter_id.id,
+                            'workcenter_name': wo.workcenter_id.name,
+                            'date': jour,
+                            'charge_prevue_heures': round(
+                                heures * nb_resources, 2),
+                            'employee_ids': [(6, 0, employee_ids)],
+                        })
+                    continue
+
+                # REPLI : pas de fin exploitable, on remplit au plus tôt,
+                # plafonné à la capacité de chaque journée, comme avant.
                 charge_restante = charge_restante_totale
                 jours_tries = sorted(heures_calendrier_par_jour.keys())
 
