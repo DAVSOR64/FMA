@@ -139,7 +139,11 @@
     # qu'une ligne resiste. Deux usages mesurent la meme chose — la
     # repartition des couts, et la reprise des nomenclatures dans le besoin
     # matiere — et ils ne doivent pas pouvoir diverger.
-    "version": "19.0.1.117.3",
+    # 1.117.4 : la fin de fabrication du lot 1 recule de 5 jours ouvres de
+    # plus que le delai de securite d'Odoo. Celui-ci reste a 0 pour dater le
+    # bon de livraison au jour de l'engagement ; la marge de l'atelier est
+    # codee en dur dans le moteur des cycles.
+    "version": "19.0.1.117.4",
     "category": "Manufacturing",
     "summary": "Mise en lot des menuiseries : commerce (devis) -> production (OF debit + OF assemblage)",
     "description": """

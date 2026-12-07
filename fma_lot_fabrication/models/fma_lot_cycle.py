@@ -33,6 +33,20 @@ from odoo.exceptions import UserError
 
 _logger = logging.getLogger(__name__)
 
+#: Jours OUVRES entre la fin du dernier OF d'assemblage — la fin de
+#: fabrication du lot 1 — et la date de livraison, EN PLUS du delai de
+#: securite d'Odoo.
+#:
+#: Code en dur a la demande de la production. Le delai de securite d'Odoo
+#: (``res.company.security_lead``) sert aussi, en standard, a dater le bon de
+#: livraison : il reste donc a 0 pour que l'expedition tombe le jour de
+#: l'engagement. La marge de l'atelier, elle, est cette constante — cinq
+#: jours ouvres, comme avant le moteur des cycles.
+#:
+#: Les deux s'additionnent : remonter le delai de securite avancerait
+#: l'expedition ET garderait ces cinq jours devant elle.
+FIN_ASSEMBLAGE_AVANT_LIVRAISON = 5
+
 
 class FmaLotFabrication(models.Model):
     _inherit = "fma.lot.fabrication"
@@ -258,22 +272,28 @@ class FmaLotFabrication(models.Model):
         return datetime.combine(jour, depart.time())
 
     def _cycle_jours_securite(self):
-        """DELLOG : le delai de securite STANDARD d'Odoo, en jours ouvres.
+        """DELLOG : delai de securite d'Odoo + marge fixe de l'atelier.
 
-        Pas de reglage FMA pour cela : ``security_lead`` existe deja sur la
-        societe, pose par sale_stock, et c'est lui que le natif applique
-        entre la date de livraison et la date prevue de l'expedition. En
-        creer un second aurait donne deux marges a tenir a jour, et la
-        certitude qu'elles divergent.
+        En jours OUVRES, alors qu'Odoo compte le sien en jours calendaires.
 
-        Seule difference avec le natif : Odoo le compte en jours calendaires,
-        et toute la planification par cycles se compte en jours OUVRES.
+        POURQUOI DEUX TERMES. ``security_lead`` ne nous appartient pas : le
+        natif s'en sert pour dater le bon de livraison par rapport a
+        l'engagement client. Il est a 0 chez FMA, pour que l'expedition
+        tombe le jour promis — et la fin de fabrication tombait donc le jour
+        meme de la livraison, sans aucune marge pour l'atelier.
+        FIN_ASSEMBLAGE_AVANT_LIVRAISON est cette marge, et elle est a part
+        precisement pour qu'on puisse regler l'un sans toucher a l'autre.
+
+        Pas de second REGLAGE pour autant : une constante, pas un champ de
+        societe. Deux marges configurables finissent par diverger, et
+        personne ne saurait plus laquelle explique une date.
         """
         self.ensure_one()
         societe = self.company_id
         if "security_lead" not in societe._fields:
-            return 0
-        return int(round(societe.security_lead or 0.0))
+            return FIN_ASSEMBLAGE_AVANT_LIVRAISON
+        return (int(round(societe.security_lead or 0.0))
+                + FIN_ASSEMBLAGE_AVANT_LIVRAISON)
 
     def _cycle_decalage_entre_lots(self):
         self.ensure_one()
@@ -394,7 +414,8 @@ class FmaLotFabrication(models.Model):
             poste_debit, jours_debit = lot._cycle_premier_poste(cycle)
 
             if rang == 1:
-                # FF_1 = LIV - DELLOG, puis DEB_1 = FF_1 - CYC_1.
+                # FF_1 = LIV - DELLOG (delai de securite Odoo + 5 jours
+                # ouvres), puis DEB_1 = FF_1 - CYC_1.
                 fin = lot._cycle_jours_ouvres(
                     livraison, -lot._cycle_jours_securite()
                 )
