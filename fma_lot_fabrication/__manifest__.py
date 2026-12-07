@@ -208,7 +208,11 @@
     # action_generate_orders, pas seulement dans la vue : un bouton masque
     # n'empeche ni une action serveur ni un appel venu d'ailleurs. Un lot
     # sans commande — saisi a la main — reste libre.
-    "version": "19.0.1.120.3",
+    # 1.120.4 : la fin de fabrication du lot 1 recule de 5 jours ouvres de
+    # plus que le delai de securite d'Odoo. Celui-ci reste a 0 pour dater le
+    # bon de livraison au jour de l'engagement ; la marge de l'atelier est
+    # codee en dur dans le moteur des cycles.
+    "version": "19.0.1.120.4",
     "category": "Manufacturing",
     "summary": "Mise en lot des menuiseries : commerce (devis) -> production (OF debit + OF assemblage)",
     "description": """
