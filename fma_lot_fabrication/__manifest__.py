@@ -212,7 +212,26 @@
     # plus que le delai de securite d'Odoo. Celui-ci reste a 0 pour dater le
     # bon de livraison au jour de l'engagement ; la marge de l'atelier est
     # codee en dur dans le moteur des cycles.
-    "version": "19.0.1.120.4",
+    # 1.120.5 : LIGNE CHANTIER — le lot n'engendre plus un ordre
+    # d'assemblage PAR MENUISERIE. Depuis que les menuiseries d'une affaire
+    # Chantier ne fabriquent plus (pricer 1.63.6), ces ordres naissaient
+    # sans nomenclature : un seul composant, aucune operation, aucun
+    # vitrage. C'est ce qu'on a vu sur A26-12-10714.
+    #
+    # Ce qui fabrique, c'est l'affaire. Le lot ADOPTE l'ordre que le MTO de
+    # « <commande>_AFF » cree a la confirmation de la commande, et le cree
+    # lui-meme s'il manque — jamais les deux. Les menuiseries en sortent en
+    # CO-PRODUITS, chacune avec son numero de serie, et tout le cout va a
+    # elles. L'OF de debit sort « _AFF-DEB », le seul ensemble que la
+    # nomenclature de l'affaire consomme, et sa gamme vient de la : l'import
+    # y a deja fait la somme, en quantite 1.
+    #
+    # L'ABSORPTION RESTE pour les affaires importees avant la bascule, mais
+    # elle ne touche plus a l'ordre d'affaire quand celui-ci porte sa propre
+    # nomenclature : y additionner les quantites des ordres par menuiserie
+    # multiplierait chacun de ses composants. Ces ordres sont alors des
+    # doublons, et ils sont annules — sauf ceux qui ont demarre.
+    "version": "19.0.1.120.5",
     "category": "Manufacturing",
     "summary": "Mise en lot des menuiseries : commerce (devis) -> production (OF debit + OF assemblage)",
     "description": """

@@ -1523,11 +1523,23 @@ class FmaLotFabrication(models.Model):
             lot._fusionner_achats_du_lot()
 
             if lot._est_chantier():
-                # LIGNE CHANTIER : pas de scission par numero de serie. Les
-                # ordres par menuiserie sont vides dans UN ordre d'assemblage
-                # d'affaire, qui porte les numeros en co-produits et sa propre
-                # complexite (cf. fma_lot_chantier.py). Meme place que la
+                # LIGNE CHANTIER : pas de scission par numero de serie. UN
+                # ordre d'assemblage porte toute l'affaire, et les
+                # menuiseries en sortent en co-produits, chacune avec son
+                # numero (cf. fma_lot_chantier.py). Meme place que la
                 # scission : apres la confirmation, avant le chainage.
+                #
+                # LES CO-PRODUITS SE REPOSENT ICI, et c'est la raison d'etre
+                # de ce second appel : tant que l'ordre etait en brouillon,
+                # Odoo reconstruisait ses produits finis des qu'une date ou
+                # une quantite bougeait, et il ne recreait alors que son
+                # article principal. Confirme, il ne les perd plus. La pose
+                # est idempotente — meme precaution que pour les
+                # sous-produits de l'OF de debit, juste au-dessus.
+                lot._chantier_poser_menuiseries(
+                    lot._chantier_ordre_assemblage())
+                # Les affaires importees avant la bascule ont un ordre par
+                # menuiserie : l'absorption tranche leur sort.
                 lot._absorber_assemblages_chantier()
             else:
                 # Apres la confirmation, avant le chainage : la scission cree
