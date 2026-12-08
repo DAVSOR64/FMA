@@ -229,16 +229,54 @@ class TestNomenclatureDebitModifiee(TransactionCase):
         # Et plus rien ne bloque.
         self.assertEqual(self.lot._nomenclatures_debit_modifiees(), {})
 
-    def test_reprise_ne_retire_que_des_barres_liberees(self):
-        """10 m -> 6,5 m par ensemble : 7 m de moins, soit 1 barre entiere."""
+    def test_reprise_recalcule_les_barres_a_la_baisse(self):
+        """10 m -> 6,5 m par ensemble, 2 ensembles : 13 m, soit 2 barres.
+
+        On retranchait les barres ENTIERES que les metres rendus liberaient
+        — 7 m de moins, donc UNE barre —, ce qui laissait 3 barres pour
+        13 m. Le nombre de barres se mesure sur le total : 13 / 6,5 = 2."""
         self._ligne_bom(self.profile).product_qty = 6.5
         self._dater(self.lot)
-        avant = self._ligne_matiere(self.profile).product_qty
         self.lot.action_reprendre_nomenclatures_debit()
         ligne = self._ligne_matiere(self.profile)
-        # 20 m -> 13 m : 7 m liberes, soit UNE barre de 6,5 m seulement.
-        self.assertEqual(ligne.product_qty, avant - 1.0)
+        self.assertEqual(ligne.product_qty, 2.0)
         self.assertAlmostEqual(ligne.debit_length, 13.0, places=3)
+
+    def test_une_barre_entamee_absorbe_les_metres_en_plus(self):
+        """LE CAS A24-01-00211/1 : 15,30 m en barres de 6,50 m font 3.
+
+        3 barres couvrent 19,50 m. 13 m en occupaient deux et demie : les
+        2,30 m de plus tiennent dans la troisieme. On ajoutait pourtant les
+        barres de l'ECART seul — une de plus —, sans regarder ce qui restait
+        de libre, et Odoo annoncait 4 barres quand LOGIKAL en donne 3."""
+        ligne = self._ligne_matiere(self.profile)
+        ligne.write({"product_qty": 3.0, "debit_length": 13.0})
+        # 7,65 m par ensemble, 2 ensembles : 15,30 m.
+        self._ligne_bom(self.profile).product_qty = 7.65
+        self._dater(self.lot)
+
+        self.lot.action_reprendre_nomenclatures_debit()
+        ligne = self._ligne_matiere(self.profile)
+        self.assertAlmostEqual(ligne.debit_length, 15.30, places=3)
+        self.assertEqual(
+            ligne.product_qty, 3.0,
+            "les 2,30 m de plus tiennent dans la barre deja entamee")
+
+    def test_un_quotient_rond_ne_monte_pas_d_une_barre(self):
+        """19,50 m en barres de 6,50 font 3 barres, pas 4.
+
+        Le quotient est exactement rond : sans la marge, un bruit de
+        flottant ferait commander une barre pour rien."""
+        ligne = self._ligne_matiere(self.profile)
+        ligne.write({"product_qty": 1.0, "debit_length": 1.0})
+        # 9,75 m par ensemble, 2 ensembles : 19,50 m.
+        self._ligne_bom(self.profile).product_qty = 9.75
+        self._dater(self.lot)
+
+        self.lot.action_reprendre_nomenclatures_debit()
+        ligne = self._ligne_matiere(self.profile)
+        self.assertAlmostEqual(ligne.debit_length, 19.50, places=3)
+        self.assertEqual(ligne.product_qty, 3.0)
 
     def test_profile_retire_de_la_nomenclature_quitte_le_besoin(self):
         """Un profile retire des nomenclatures ne doit plus etre achete.
