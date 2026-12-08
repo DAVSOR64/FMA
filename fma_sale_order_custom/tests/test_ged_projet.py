@@ -119,3 +119,82 @@ class TestGedProjet(TransactionCase):
         self.assertEqual(
             noms, set(SOUS_DOSSIERS_GED),
             "write doit rattraper la GED quand le dossier change")
+
+
+@tagged("post_install", "-at_install")
+class TestNettoyageGed(TransactionCase):
+    """Le nettoyage des chantiers soldes : ce qu'il n'a pas le droit de faire.
+
+    Il porte sur des dizaines de milliers d'enregistrements d'un seul appel,
+    et la suppression est irreversible. Les quatre tests ci-dessous gardent
+    les trois garde-fous et le mode mesure.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.projet = self.env["project.project"].create(
+            {"name": "A20-01-00001 - CHANTIER SOLDE TEST"})
+        if not self.projet.documents_folder_id and hasattr(
+                self.projet, "_create_missing_folders"):
+            self.projet._create_missing_folders()
+        if not self.projet.documents_folder_id:
+            self.skipTest("pas de dossier Documents sur cette base")
+        self.projet._fma_creer_dossiers_ged()
+        self.dossier = self.projet.documents_folder_id
+        self.Document = self.env["documents.document"].sudo().with_context(
+            active_test=False)
+        self.domaine = [("id", "=", self.projet.id)]
+
+    def _sous_dossiers(self):
+        return self.Document.search([
+            ("folder_id", "=", self.dossier.id),
+            ("type", "=", "folder"),
+        ])
+
+    def test_la_mesure_ne_supprime_rien(self):
+        avant = len(self._sous_dossiers())
+        rapport = self.env["project.project"]._fma_nettoyer_ged(
+            domaine=self.domaine)
+        self.assertEqual(
+            len(self._sous_dossiers()), avant,
+            "le mode par defaut MESURE : il ne doit toucher a rien")
+        self.assertEqual(rapport["supprimes"], 0)
+        self.assertEqual(rapport["vides"], 4)
+
+    def test_un_dossier_qui_contient_quelque_chose_est_epargne(self):
+        plans = self._sous_dossiers().filtered(lambda d: d.name == "C_PLANS")
+        self.Document.create({
+            "name": "plan-test.txt",
+            "type": "binary",
+            "folder_id": plans.id,
+            "raw": b"plan",
+        })
+
+        rapport = self.env["project.project"]._fma_nettoyer_ged(
+            domaine=self.domaine, supprimer=True)
+        self.assertTrue(
+            plans.exists(),
+            "un dossier qui contient un fichier ne se supprime pas")
+        self.assertEqual(rapport["gardes"], 1)
+        self.assertEqual(rapport["supprimes"], 3)
+
+    def test_un_dossier_etranger_a_la_ged_nest_pas_touche(self):
+        autre = self.Document.create({
+            "name": "E_DIVERS",
+            "type": "folder",
+            "folder_id": self.dossier.id,
+        })
+        self.env["project.project"]._fma_nettoyer_ged(
+            domaine=self.domaine, supprimer=True)
+        self.assertTrue(
+            autre.exists(),
+            "seuls les quatre dossiers de la GED sont candidats")
+
+    def test_le_dossier_du_chantier_survit(self):
+        self.env["project.project"]._fma_nettoyer_ged(
+            domaine=self.domaine, supprimer=True)
+        self.assertTrue(
+            self.dossier.exists(),
+            "le retirer casserait le bouton Documents du chantier")
+        self.assertEqual(
+            self.projet.documents_folder_id, self.dossier)

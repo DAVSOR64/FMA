@@ -1,8 +1,11 @@
 # -*- coding: utf-8 -*-
+import logging
 import re
 
 from odoo import _, api, fields, models
 from odoo.exceptions import UserError
+
+_logger = logging.getLogger(__name__)
 
 # Un code affaire commence par A, deux chiffres d'annee, deux de mois, puis un
 # compteur : « A24-04-01435 ». C'est le numero du premier devis du chantier —
@@ -23,6 +26,33 @@ SOUS_DOSSIERS_GED = ("A_FINANCIER", "B_CDES FRS", "C_PLANS", "D_PROD")
 CHAMPS_HERITES_GED = (
     "company_id", "owner_id", "access_internal", "access_via_link",
 )
+
+#: LE JOUR OU LA GED EST ENTREE EN SERVICE, en UTC. 23h00 la veille, parce
+#: que create_date est stockee en UTC et que la journee francaise du 8
+#: commence a 23h00 le 7 : sans cela, un chantier cree entre minuit et une
+#: heure du matin passerait pour ancien.
+DATE_GED = "2026-12-07 23:00:00"
+
+#: LE NETTOYAGE RETENU : les chantiers d'AVANT la GED. Ils n'ont jamais eu
+#: ces quatre repertoires et personne ne les y attend ; celui qu'on rouvrira
+#: les recevra par le bouton Documents, qui les cree a la demande. C'est le
+#: domaine par defaut : il ramene la GED a ce qu'elle pesait avant la
+#: reprise, donc a un ecran Documents qui s'ouvre.
+DOMAINE_GED_ANCIENS = [("create_date", "<", DATE_GED)]
+
+#: Autre critere, mesurable : factures, et plus rien a facturer.
+#: C'est-a-dire SOLDES. Lu litteralement, « garder les chantiers non
+#: factures » voudrait dire x_montant_facture = 0 et emporterait les
+#: chantiers EN COURS de facturation -- une premiere situation payee, le
+#: reste a venir --, qui sont precisement ceux ou l'on depose encore des
+#: plans. On ne retire donc la GED que de ce qui est fini.
+DOMAINE_GED_SOLDE = [
+    ("x_montant_facture", ">", 0),
+    ("x_reste_a_facturer", "<=", 0),
+]
+
+#: La lecture litterale, pour mesure : tout chantier qui porte une facture.
+DOMAINE_GED_FACTURE = [("x_montant_facture", ">", 0)]
 
 
 class ProjectProject(models.Model):
@@ -231,6 +261,90 @@ class ProjectProject(models.Model):
         action["context"] = contexte
         action["name"] = _("Documents — %s", self.display_name)
         return action
+
+    @api.model
+    def _fma_nettoyer_ged(self, domaine=None, supprimer=False, paquet=200):
+        """Retire les quatre dossiers de GED des chantiers soldes.
+
+        POURQUOI. La reprise du 08/12/2026 a cree quatre dossiers sur les
+        15 646 chantiers : la base en porte 78 328, et l'ecran Documents en
+        construit l'arbre a chaque ouverture -- plusieurs secondes. Les
+        dossiers des chantiers finis ne servent a rien : avant la reprise, la
+        GED ne contenait que 152 fichiers.
+
+        ELLE NE SUPPRIME RIEN PAR DEFAUT. ``supprimer=False`` MESURE et
+        journalise, sans toucher la base. C'est le mode a passer d'abord : la
+        suppression, elle, est irreversible et porte sur des dizaines de
+        milliers d'enregistrements.
+
+        TROIS GARDES, ET AUCUNE N'EST FACULTATIVE :
+
+        * seul un dossier dont le nom est l'un des quatre de SOUS_DOSSIERS_GED
+          est candidat. Un dossier cree a la main par quelqu'un ne l'est pas ;
+        * il doit etre RANGE DIRECTEMENT sous le dossier du chantier. Un
+          dossier homonyme ailleurs dans la GED n'est pas touche ;
+        * il doit etre VIDE -- aucun document, aucun sous-dossier, archives
+          compris. Un dossier qui contient quoi que ce soit est epargne et
+          compte a part.
+
+        Le chantier garde son propre dossier : c'est documents_project qui le
+        pose, et le retirer casserait le bouton Documents. Et si quelqu'un
+        rouvre un chantier solde, le bouton recree ses quatre repertoires a
+        la demande.
+
+        PAR DEFAUT, LES CHANTIERS D'AVANT LA GED (DOMAINE_GED_ANCIENS).
+        Ils n'ont jamais eu ces quatre repertoires, et celui qu'on rouvrira
+        les recevra par le bouton Documents. DOMAINE_GED_SOLDE et
+        DOMAINE_GED_FACTURE restent disponibles pour mesurer d'autres
+        decoupes.
+
+        Rend un rapport : {'chantiers', 'vides', 'gardes', 'supprimes'}.
+        """
+        Document = self.env["documents.document"].sudo().with_context(
+            active_test=False)
+        chantiers = self.with_context(active_test=False).search(
+            domaine if domaine is not None else DOMAINE_GED_ANCIENS)
+
+        rapport = {
+            "chantiers": len(chantiers),
+            "vides": 0,
+            "gardes": 0,
+            "supprimes": 0,
+        }
+        _logger.info(
+            "Nettoyage GED : %s chantier(s) retenus, suppression=%s",
+            len(chantiers), supprimer)
+
+        for debut in range(0, len(chantiers), paquet):
+            a_vider = Document.browse()
+            for chantier in chantiers[debut:debut + paquet]:
+                dossier = chantier.documents_folder_id
+                if not dossier:
+                    continue
+                candidats = Document.search([
+                    ("folder_id", "=", dossier.id),
+                    ("type", "=", "folder"),
+                    ("name", "in", list(SOUS_DOSSIERS_GED)),
+                ])
+                for candidat in candidats:
+                    if Document.search_count([("folder_id", "=", candidat.id)]):
+                        rapport["gardes"] += 1
+                        continue
+                    a_vider |= candidat
+
+            rapport["vides"] += len(a_vider)
+            if supprimer and a_vider:
+                nombre = len(a_vider)
+                a_vider.unlink()
+                rapport["supprimes"] += nombre
+            self.env.flush_all()
+            self.env.invalidate_all()
+
+        _logger.info(
+            "Nettoyage GED : %s dossier(s) vides, %s gardes car non vides, "
+            "%s supprimes", rapport["vides"], rapport["gardes"],
+            rapport["supprimes"])
+        return rapport
 
     def _fma_creer_dossiers_ged(self):
         """Cree les quatre dossiers de la GED sous le dossier du chantier.
