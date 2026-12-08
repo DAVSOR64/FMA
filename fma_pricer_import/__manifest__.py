@@ -245,7 +245,30 @@
     # poste quand rien ne bouge : sinon le fil du lot deviendrait illisible.
     # Une nomenclature illisible n'arrete plus la generation — elle est
     # signalee, et on continue.
-    "version": "19.0.1.63.4",
+    # 1.63.5 : un profile RETIRE des nomenclatures quitte le besoin
+    # matiere en entier. On n'en retranchait que les barres ENTIERES que ses
+    # metres liberaient, et la barre entamee restait : juste quand une
+    # nomenclature raccourcit — la scie a toujours besoin de cette barre —,
+    # faux quand le profile sort, car plus rien n'y sera coupe. CZ20007 et
+    # FZ16561 gardaient ainsi une barre chacun sur A24-01-00212/2. Plus rien
+    # a mesurer pour retirer : une longueur de barre inconnue n'arrete plus
+    # le retrait.
+    # 1.63.6 : LIGNE CHANTIER — l'affaire est le produit fabrique, pas la
+    # menuiserie. Les lignes de menuiseries perdent leurs routes et leur
+    # nomenclature est archivee : elles ne declenchent plus rien, elles se
+    # vendent, s'expedient et se facturent. Elles restent STOCKABLES, sans
+    # quoi elles perdraient leurs numeros de serie, donc les etiquettes et
+    # les casiers de l'atelier. Une ligne nouvelle porte l'affaire —
+    # « <commande>_AFF », fabrique MTO, quantite 1, prix 0 — avec UNE
+    # nomenclature qui cumule tous les composants et tous les temps de
+    # l'affaire, et donc deux ordres : un de debit, un d'assemblage. Meme
+    # forme que le Diffus (_AFF / _AFF-DEB / _AFF-QUI), pour que le lot n'ait
+    # rien de nouveau a apprendre. Voir models/pricer_chantier.py.
+    #
+    # _sync_bom est inchangee dans son resultat : la resolution des
+    # composants d'une menuiserie en sort dans _resoudre_composants, pour
+    # servir aussi au cumul de l'affaire.
+    "version": "19.0.1.63.6",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """

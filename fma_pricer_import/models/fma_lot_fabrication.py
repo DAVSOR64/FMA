@@ -415,30 +415,27 @@ class FmaLotFabrication(models.Model):
         # SEULES LES LIGNES QUI VIENNENT DE L'IMPORT. Une ligne ajoutee a la
         # main n'a pas de debit_length : personne ne l'a deduite d'un plan de
         # coupe, et ce n'est pas a nous de la defaire.
+        #
+        # LA LIGNE PART ENTIEREMENT. On retranchait jusqu'ici les barres
+        # ENTIERES que les metres rendus liberaient, et la barre entamee
+        # restait. C'est juste quand une nomenclature RACCOURCIT -- la scie a
+        # toujours besoin de cette barre. Ce ne l'est pas quand le profile est
+        # RETIRE : il ne figure plus a aucun plan de coupe, donc plus rien ne
+        # sera coupe dedans. Sur A24-01-00212/2, CZ20007 et FZ16561 gardaient
+        # ainsi une barre chacun, achetee pour rien, parce que leurs metres ne
+        # tombaient pas juste sur la longueur de barre.
+        #
+        # La longueur de barre n'entre donc plus en jeu ici : il n'y a plus
+        # rien a mesurer pour retirer, et plus de refus possible.
         retires = self.material_line_ids.filtered(
             lambda l: l.product_id not in besoin and l.debit_length > 0)
         for ligne in retires:
-            profile = ligne.product_id
-            longueur = ligne.bar_length or (
-                profile.x_studio_longueur_m
-                if "x_studio_longueur_m" in profile._fields else 0.0) or 0.0
-            if not longueur:
-                refus.append(_(
-                    "%(article)s : retiré des nomenclatures, mais sa longueur "
-                    "de barre est inconnue. Ses barres restent en place.",
-                    article=profile.display_name))
-                continue
-            avant = ligne.product_qty
-            barres = max(
-                0.0, avant - math.floor(ligne.debit_length / longueur))
-            nom = profile.display_name
-            if barres <= 0:
-                ligne.unlink()
-            else:
-                ligne.write({"product_qty": barres, "debit_length": 0.0})
             rapport.append(_(
-                "%(article)s : retiré des nomenclatures, %(bav)s → %(bap)s "
-                "barre(s)", article=nom, bav=avant, bap=barres))
+                "%(article)s : retiré des nomenclatures, ses %(bav)s "
+                "barre(s) quittent le besoin matière",
+                article=ligne.product_id.display_name,
+                bav=ligne.product_qty))
+        retires.unlink()
         return rapport, refus
 
     def _rendre_compte_reprise(self, rapport, refus):
