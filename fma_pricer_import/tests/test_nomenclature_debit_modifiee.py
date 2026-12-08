@@ -214,21 +214,37 @@ class TestNomenclatureDebitModifiee(TransactionCase):
             "le profile n'est plus dans aucune nomenclature : "
             "ses barres n'ont plus de raison d'etre achetees")
 
-    def test_retrait_partiel_ne_libere_que_les_barres_entieres(self):
-        """10 m rendus sur des barres de 6,5 m : une seule se libere.
+    def test_profile_retire_part_meme_si_une_barre_est_entamee(self):
+        """10 m coupes dans 2 barres de 6,5 m : les deux partent quand meme.
 
-        La barre entamee reste : le plan de coupe du pricer la prevoyait,
-        et la retirer laisserait la scie sans matiere."""
+        Retrancher les seules barres ENTIERES liberees laissait ici une barre
+        au besoin matiere, achetee pour rien : le profile n'est plus a aucun
+        plan de coupe, donc plus rien n'y sera coupe. C'est le cas de CZ20007
+        et FZ16561 sur A24-01-00212/2."""
         ligne = self._ligne_matiere(self.profile)
         ligne.write({"product_qty": 2.0, "debit_length": 10.0})
         self.bom.bom_line_ids.unlink()
         self._dater(self.lot)
 
         self.lot.action_reprendre_nomenclatures_debit()
+        self.assertFalse(
+            self._ligne_matiere(self.profile),
+            "retire des nomenclatures, le profile quitte le besoin en entier")
+
+    def test_profile_retire_part_sans_longueur_de_barre(self):
+        """Retirer ne mesure plus rien, donc une longueur inconnue n'arrete
+        plus le retrait. Avant, la ligne restait entiere."""
         ligne = self._ligne_matiere(self.profile)
-        self.assertTrue(ligne, "une barre reste, la ligne aussi")
-        self.assertEqual(ligne.product_qty, 1.0)
-        self.assertEqual(ligne.debit_length, 0.0)
+        ligne.write({"product_qty": 2.0, "debit_length": 10.0,
+                     "bar_length": 0.0})
+        self.bom.bom_line_ids.unlink()
+        self._dater(self.lot)
+
+        rapport, refus = self.lot._reprendre_nomenclatures_debit()
+        self.assertFalse(
+            self._ligne_matiere(self.profile),
+            "sans longueur de barre, le retrait reste possible")
+        self.assertFalse(refus, "il n'y a plus rien a mesurer pour retirer")
 
     def test_ligne_ajoutee_a_la_main_nest_pas_touchee(self):
         """Sans debit_length, elle ne vient pas d'un plan de coupe."""
