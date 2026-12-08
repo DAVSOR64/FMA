@@ -31,7 +31,10 @@
     # 1.0.58 : le bloc Facturation devient une vue fille de celle qui
     # cree l'onglet, au lieu d'une soeur. Entre soeurs l'ordre depend des
     # id : une base chargeait, l'autre refusait, a code identique.
-    "version": "19.0.1.0.66",
+    # 1.0.67 : GED par projet. Chaque projet recoit dans son dossier
+    # Documents les sous-dossiers A_FINANCIER, B_CDES FRS, C_PLANS et D_PROD ;
+    # les projets existants sont rattrapes par migrations/19.0.1.0.67.
+    "version": "19.0.1.0.67",
     "depends": [
         "sale_management",
         "custom",
@@ -44,6 +47,9 @@
         # cette dependance, nos vues ne peuvent pas le placer.
         "sale_project",
         "documents",
+        # Cree un dossier Documents par projet ; on y range les 4
+        # sous-dossiers de la GED chantier.
+        "documents_project",
     ],
     "data": [
         "views/sale_order_views.xml",
