@@ -317,13 +317,59 @@ class FmaLotFabrication(models.Model):
             self._rendre_compte_reprise(rapport, refus)
         return rapport, refus
 
+    def _nomenclature_debit_lisible(self, article):
+        """L'ensemble debite a-t-il une nomenclature qui DIT quelque chose ?
+
+        Une nomenclature absente, archivee ou sans lignes ne dit pas « ce
+        profile n'est plus requis » : elle ne dit rien. La distinction est
+        tout le sujet du refus qui suit — cf. _besoin_des_nomenclatures_debit.
+        """
+        self.ensure_one()
+        bom = self.env["mrp.bom"]._bom_find(
+            article, company_id=self.company_id.id, bom_type="normal"
+        ).get(article)
+        return bool(bom and bom.bom_line_ids)
+
     def _besoin_des_nomenclatures_debit(self):
-        """``({article: metres}, [lignes non mesurables])`` pour tout le lot."""
+        """``({article: metres}, [lignes non mesurables])`` pour tout le lot.
+
+        UNE NOMENCLATURE QUI MANQUE N'EST PAS UNE NOMENCLATURE VIDE. Les deux
+        rendaient jusqu'ici le meme resultat -- aucun metre --, et le silence
+        valait alors « ces profiles ont ete retires », donc leur retrait du
+        besoin matiere. Un lot dont AUCUNE menuiserie n'a de nomenclature de
+        debit perdait ainsi tout son besoin matiere, et son OF de debit
+        naissait sans une barre. Depuis que la reprise tourne a chaque
+        « Generer les OF », il suffisait du bouton pour le vider.
+
+        Trois cas donnent ce silence, et aucun ne vaut un retrait : le lot
+        saisi a la main, ou importe avant que le lien vers l'ensemble debite
+        n'existe (le meme repli qu'on trouve dans _generate_debit_order) ; la
+        nomenclature supprimee ou archivee par erreur ; et la ligne Chantier,
+        ou la menuiserie ne fabrique plus rien et ou c'est l'affaire qui
+        porte la nomenclature.
+
+        On les NOMME donc en refus, ce qui coupe les retraits sans arreter la
+        reprise des quantites. Meme arbitrage que pour une ligne illisible :
+        entre retirer a tort et laisser en trop, on laisse -- une barre en
+        trop se voit au magasin, une barre manquante arrete la scie.
+        """
         self.ensure_one()
         besoin, refus = {}, []
         for ligne in self.line_ids:
+            if not ligne.product_qty:
+                continue
             article = ligne.product_debit_id
-            if not article or not ligne.product_qty:
+            if not article:
+                refus.append(_(
+                    "%(menuiserie)s : aucun ensemble débité ne lui est "
+                    "rattaché, il n'y a pas de nomenclature à lire.",
+                    menuiserie=ligne.product_id.display_name or _("ligne")))
+                continue
+            if not self._nomenclature_debit_lisible(article):
+                refus.append(_(
+                    "%(ensemble)s : aucune nomenclature de débit active, ou "
+                    "elle est vide. Rien n'en est déduit.",
+                    ensemble=article.display_name))
                 continue
             mesures, non_mesurables, par_unite = (
                 self._metres_par_article_de_profile(article))
@@ -400,16 +446,17 @@ class FmaLotFabrication(models.Model):
         # dans les achats. Constate sur A24-01-00212/2 — CZ20007 et FZ16561
         # supprimes des nomenclatures, toujours commandes.
         #
-        # ON NE RETIRE RIEN SI UNE NOMENCLATURE N'EST PAS MESURABLE. Un
-        # article absent de `besoin` peut alors l'etre parce qu'on n'a pas su
-        # lire sa ligne, et non parce qu'on l'a supprime. Entre retirer a
-        # tort et laisser en trop, on laisse : une barre en trop se voit au
-        # magasin, une barre manquante arrete la scie.
+        # ON NE RETIRE RIEN TANT QU'UNE NOMENCLATURE N'A PAS ETE LUE. Un
+        # article absent de `besoin` peut l'etre parce qu'on n'a pas su lire
+        # sa ligne, ou parce que la nomenclature elle-meme manque -- et non
+        # parce qu'on l'a supprime. Entre retirer a tort et laisser en trop,
+        # on laisse : une barre en trop se voit au magasin, une barre
+        # manquante arrete la scie.
         if not mesurable:
             refus.append(_(
-                "Retraits non faits : une nomenclature n'est pas mesurable. "
-                "Un profilé absent peut l'être faute de lecture, et non "
-                "parce qu'il a été supprimé."))
+                "Retraits non faits : toutes les nomenclatures de débit du "
+                "lot n'ont pas pu être lues. Un profilé absent peut l'être "
+                "faute de lecture, et non parce qu'il a été supprimé."))
             return rapport, refus
 
         # SEULES LES LIGNES QUI VIENNENT DE L'IMPORT. Une ligne ajoutee a la

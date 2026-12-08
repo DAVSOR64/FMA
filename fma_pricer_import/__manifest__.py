@@ -268,7 +268,20 @@
     # _sync_bom est inchangee dans son resultat : la resolution des
     # composants d'une menuiserie en sort dans _resoudre_composants, pour
     # servir aussi au cumul de l'affaire.
-    "version": "19.0.1.63.6",
+    # 1.63.7 : une nomenclature de debit QUI MANQUE n'est plus lue comme une
+    # nomenclature vide. Les deux rendaient le meme resultat — aucun metre —,
+    # et ce silence valait « ces profiles ont ete retires » : un lot dont
+    # aucune menuiserie n'avait de nomenclature de debit perdait TOUT son
+    # besoin matiere, et son OF de debit naissait sans une barre. Depuis que
+    # la reprise tourne a chaque « Generer les OF » (1.60.13), le seul bouton
+    # suffisait a le vider. C'est ce qui est arrive a la LIGNE CHANTIER des
+    # la 1.63.6 : la menuiserie n'y fabrique plus rien, sa nomenclature est
+    # archivee, et le lot lisait ce silence comme un retrait. Deux autres cas
+    # le donnaient deja : le lot saisi a la main ou importe avant que le lien
+    # vers l'ensemble debite n'existe, et la nomenclature supprimee par
+    # erreur. Tous sont desormais NOMMES dans le fil du lot, et aucun
+    # retrait n'a lieu.
+    "version": "19.0.1.63.7",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """
