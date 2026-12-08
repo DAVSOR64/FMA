@@ -224,7 +224,15 @@
     # poste quand rien ne bouge : sinon le fil du lot deviendrait illisible.
     # Une nomenclature illisible n'arrete plus la generation — elle est
     # signalee, et on continue.
-    "version": "19.0.1.60.13",
+    # 1.60.14 : un profile RETIRE des nomenclatures quitte le besoin
+    # matiere en entier. On n'en retranchait que les barres ENTIERES que ses
+    # metres liberaient, et la barre entamee restait : juste quand une
+    # nomenclature raccourcit — la scie a toujours besoin de cette barre —,
+    # faux quand le profile sort, car plus rien n'y sera coupe. CZ20007 et
+    # FZ16561 gardaient ainsi une barre chacun sur A24-01-00212/2. Plus rien
+    # a mesurer pour retirer : une longueur de barre inconnue n'arrete plus
+    # le retrait.
+    "version": "19.0.1.60.14",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """
