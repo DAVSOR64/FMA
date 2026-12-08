@@ -223,12 +223,13 @@ class ProjectProject(models.Model):
                     if champs[champ].type == "many2one":
                         valeur = valeur.id
                     valeurs[champ] = valeur
-                # Rattache le dossier au chantier, comme l'est le dossier
-                # parent : c'est ce qui le fait apparaitre depuis le projet.
-                if "res_model" in champs:
-                    valeurs["res_model"] = "project.project"
-                if "res_id" in champs:
-                    valeurs["res_id"] = projet.id
+                # PAS DE res_model NI DE res_id SUR UN SOUS-DOSSIER.
+                # Les rattacher au chantier les ferait entrer dans son
+                # document_ids, donc dans le compteur « Documents » : un
+                # chantier sans le moindre fichier afficherait 4. Le bouton
+                # Documents du projet n'en a pas besoin — il ouvre le
+                # DOSSIER du chantier, et les sous-dossiers y sont par leur
+                # folder_id. Decision david du 08/12/2026.
                 a_creer.append(valeurs)
 
         if not a_creer:

@@ -94,6 +94,19 @@ class TestGedProjet(TransactionCase):
                 "%s ne reprend pas les droits du dossier du chantier"
                 % dossier.name)
 
+    def test_les_sous_dossiers_ne_comptent_pas_comme_documents(self):
+        """Un chantier sans fichier ne doit pas afficher « 4 Documents ».
+
+        Les rattacher au projet par res_model/res_id les ferait entrer dans
+        son document_ids. Le bouton Documents n'en a pas besoin : il ouvre le
+        dossier du chantier, ou ils sont par leur folder_id.
+        """
+        for dossier in self._sous_dossiers(self.projet):
+            self.assertFalse(
+                dossier.res_id,
+                "%s est rattache au chantier : il comptera comme un document"
+                % dossier.name)
+
     def test_le_dossier_arrive_apres_coup_declenche_la_ged(self):
         """Un chantier qu'on rebranche sur un autre dossier."""
         autre = self.env["documents.document"].sudo().create({
