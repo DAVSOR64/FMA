@@ -10,6 +10,19 @@ from odoo import api, fields, models
 # pas partie.
 MOTIF_CODE = re.compile(r"^A\d{2}-\d{2}-\d+")
 
+# LA GED CHANTIER : quatre repertoires, les memes sur tous les chantiers.
+# Demande du client. Les prefixes A a D ne sont pas decoratifs : Documents
+# trie les dossiers par nom, et c'est eux qui fixent l'ordre d'affichage.
+# Les noms sont exacts, espace compris dans « B_CDES FRS ».
+SOUS_DOSSIERS_GED = ("A_FINANCIER", "B_CDES FRS", "C_PLANS", "D_PROD")
+
+#: Les champs du dossier parent qu'un sous-dossier reprend quand ils
+#: existent. Les droits en font partie : un sous-dossier qui ne les reprend
+#: pas serait plus ouvert -- ou plus ferme -- que le dossier du chantier.
+CHAMPS_HERITES_GED = (
+    "company_id", "owner_id", "access_internal", "access_via_link",
+)
+
 
 class ProjectProject(models.Model):
     """Le projet porte le chantier : son code, son chiffrage, son vendu.
@@ -139,7 +152,89 @@ class ProjectProject(models.Model):
                 if avant and devis.x_studio_bureau_dtude != avant:
                     devis.x_studio_bureau_dtude = avant
 
+        # Le dossier du projet existe deja ici : documents_project le cree
+        # dans son propre create, qui s'est execute dans le super ci-dessus.
+        projets._fma_creer_dossiers_ged()
+
         return projets
+
+    def write(self, vals):
+        """Rattrape la GED quand le dossier du projet arrive ou change.
+
+        Couvre deux cas : un projet qui recoit son dossier Documents apres
+        coup -- un projet ancien qu'on rouvre, un rattrapage lance a la main
+        --, et un projet qu'on rebranche sur un autre dossier.
+
+        IL N'Y A PAS DE BOOLEEN « use_documents » EN 19. Le projet ne porte
+        que document_count, document_ids et documents_folder_id : « Documents
+        est actif sur ce projet » se dit exactement par le fait qu'il a un
+        dossier. C'est donc le seul declencheur.
+        """
+        resultat = super().write(vals)
+        if "documents_folder_id" in vals:
+            self._fma_creer_dossiers_ged()
+        return resultat
+
+    def _fma_creer_dossiers_ged(self):
+        """Cree les quatre dossiers de la GED sous le dossier du chantier.
+
+        Le client veut les memes quatre repertoires sur tous les chantiers --
+        A_FINANCIER, B_CDES FRS, C_PLANS, D_PROD -- sans avoir a les creer a
+        la main. Ils sont ranges sous le dossier que documents_project donne
+        deja a chaque projet.
+
+        IDEMPOTENTE : elle ne cree que ce qui manque, et elle ne supprime, ne
+        renomme ni ne deplace jamais rien -- aucun document n'est touche. On
+        peut donc l'appeler autant de fois qu'on veut, et c'est ce qui permet
+        a la migration de rattraper les chantiers existants.
+
+        UN SOUS-DOSSIER RENOMME A LA MAIN SERA RECREE SOUS SON NOM D'ORIGINE.
+        C'est voulu : la GED vaut par le fait que les quatre repertoires
+        s'appellent partout pareil. Le dossier renomme n'est pas touche, il
+        reste a cote avec son contenu.
+
+        Rend les dossiers crees.
+        """
+        Document = self.env["documents.document"].sudo().with_context(
+            active_test=False)
+        champs = Document._fields
+        herites = [c for c in CHAMPS_HERITES_GED if c in champs]
+        a_creer = []
+        for projet in self:
+            parent = projet.documents_folder_id
+            if not parent:
+                continue
+            deja = set(Document.search([
+                ("folder_id", "=", parent.id),
+                ("type", "=", "folder"),
+                ("name", "in", list(SOUS_DOSSIERS_GED)),
+            ]).mapped("name"))
+            for nom in SOUS_DOSSIERS_GED:
+                if nom in deja:
+                    continue
+                valeurs = {
+                    "name": nom,
+                    "type": "folder",
+                    "folder_id": parent.id,
+                }
+                for champ in herites:
+                    valeur = parent[champ]
+                    # Un Many2one rend un enregistrement, pas un identifiant.
+                    if champs[champ].type == "many2one":
+                        valeur = valeur.id
+                    valeurs[champ] = valeur
+                # PAS DE res_model NI DE res_id SUR UN SOUS-DOSSIER.
+                # Les rattacher au chantier les ferait entrer dans son
+                # document_ids, donc dans le compteur « Documents » : un
+                # chantier sans le moindre fichier afficherait 4. Le bouton
+                # Documents du projet n'en a pas besoin — il ouvre le
+                # DOSSIER du chantier, et les sous-dossiers y sont par leur
+                # folder_id. Decision david du 08/12/2026.
+                a_creer.append(valeurs)
+
+        if not a_creer:
+            return Document.browse()
+        return Document.create(a_creer)
 
     # Le chemin vers les factures passe par order_line.invoice_lines.move_id
     # et non par sale.order.invoice_ids. Ce dernier est un champ CALCULE et
