@@ -39,7 +39,14 @@
     # chantier pour l'atteindre. Il ouvre l'ecran Documents natif RESTREINT
     # au dossier du chantier : la GED porte desormais 78 328 dossiers, et
     # l'arbre complet mettait plusieurs secondes a s'afficher.
-    "version": "19.0.1.0.68",
+    # 1.0.69 : nettoyage de la GED — _fma_nettoyer_ged, a lancer depuis le
+    # shell. Elle MESURE par defaut et ne supprime que sur demande
+    # explicite : un dossier de la GED, range sous le dossier du chantier, et
+    # VIDE. Le perimetre retenu est celui des chantiers d'AVANT la GED : ils
+    # n'ont jamais eu ces repertoires, et celui qu'on rouvrira les recevra
+    # par le bouton Documents. Deux autres decoupes restent mesurables,
+    # DOMAINE_GED_SOLDE et DOMAINE_GED_FACTURE.
+    "version": "19.0.1.0.69",
     "depends": [
         "sale_management",
         "custom",
