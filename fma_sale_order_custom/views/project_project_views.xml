@@ -11,6 +11,21 @@
         <field name="inherit_id" ref="project.edit_project"/>
         <field name="arch" type="xml">
 
+            <!-- Le raccourci Documents, a cote de Taches et Dashboard.
+                 Il fallait sinon ouvrir le tableau de bord du chantier pour
+                 l'atteindre, alors qu'on arrive ici depuis le devis.
+                 L'ancrage est « button_box », le conteneur standard des
+                 boutons statistiques d'une fiche Odoo : c'est lui qui porte
+                 deja Taches et Dashboard. -->
+            <xpath expr="//div[@name='button_box']" position="inside">
+                <button name="action_fma_ouvrir_documents" type="object"
+                        class="oe_stat_button" icon="fa-folder-open">
+                    <div class="o_stat_info">
+                        <span class="o_stat_text">Documents</span>
+                    </div>
+                </button>
+            </xpath>
+
             <xpath expr="//sheet" position="inside">
                 <group string="Chantier" name="fma_chantier">
                     <group>

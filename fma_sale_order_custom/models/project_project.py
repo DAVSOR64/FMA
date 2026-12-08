@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 import re
 
-from odoo import api, fields, models
+from odoo import _, api, fields, models
+from odoo.exceptions import UserError
 
 # Un code affaire commence par A, deux chiffres d'annee, deux de mois, puis un
 # compteur : « A24-04-01435 ». C'est le numero du premier devis du chantier —
@@ -174,6 +175,62 @@ class ProjectProject(models.Model):
         if "documents_folder_id" in vals:
             self._fma_creer_dossiers_ged()
         return resultat
+
+    def action_fma_ouvrir_documents(self):
+        """Ouvre les documents du chantier, sur son seul dossier.
+
+        Raccourci demande le 08/12/2026 : depuis le devis on ouvre le
+        chantier, et il fallait passer par son tableau de bord pour trouver
+        les documents. Le bouton se place a cote de Taches et Dashboard.
+
+        ELLE PART DE L'ACTION NATIVE -- action_view_documents_project, de
+        documents_project -- et ne fait que RESTREINDRE son domaine. C'est ce
+        qui garde l'ecran Documents complet : apercu, glisser-deposer,
+        panneau de droite. Le reecrire a la main donnerait une liste
+        appauvrie.
+
+        ET C'EST AUSSI CE QUI LA REND RAPIDE. La base porte 78 328 dossiers
+        depuis la GED -- quatre par chantier, 15 646 chantiers --, et
+        l'ecran Documents en construit l'arbre a chaque ouverture : il
+        mettait plusieurs secondes a s'afficher. Ici le domaine se limite au
+        dossier du chantier et a ses sous-dossiers, ce que permet le fait que
+        documents.document soit hierarchique par folder_id.
+
+        Elle cree le dossier et les quatre repertoires s'ils manquent : c'est
+        le rattrapage a la demande des chantiers que la reprise n'a pas
+        servis.
+        """
+        self.ensure_one()
+        if not self.documents_folder_id and hasattr(
+                self, "_create_missing_folders"):
+            self._create_missing_folders()
+        self._fma_creer_dossiers_ged()
+
+        dossier = self.documents_folder_id
+        if not dossier:
+            raise UserError(_(
+                "Ce chantier n'a pas de dossier Documents, et il n'a pas pu "
+                "en recevoir un. Prévenez l'administrateur : sans dossier, "
+                "la GED du chantier n'a nulle part où se ranger."))
+
+        action = self.action_view_documents_project()
+        if not isinstance(action, dict):
+            return action
+
+        # child_of : le dossier du chantier ET ses quatre sous-dossiers d'un
+        # seul domaine, puisque documents.document a folder_id pour parent.
+        action["domain"] = [("folder_id", "child_of", dossier.id)]
+        # Le contexte d'une action lue en base peut etre une CHAINE a
+        # evaluer ; on ne la fusionne pas, on la remplace.
+        contexte = action.get("context")
+        contexte = dict(contexte) if isinstance(contexte, dict) else {}
+        contexte.update({
+            "default_folder_id": dossier.id,
+            "searchpanel_default_folder_id": dossier.id,
+        })
+        action["context"] = contexte
+        action["name"] = _("Documents — %s", self.display_name)
+        return action
 
     def _fma_creer_dossiers_ged(self):
         """Cree les quatre dossiers de la GED sous le dossier du chantier.
