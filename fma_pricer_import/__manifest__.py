@@ -232,7 +232,21 @@
     # FZ16561 gardaient ainsi une barre chacun sur A24-01-00212/2. Plus rien
     # a mesurer pour retirer : une longueur de barre inconnue n'arrete plus
     # le retrait.
-    "version": "19.0.1.60.14",
+    # 1.60.15 : une nomenclature de debit QUI MANQUE n'est plus lue comme
+    # une nomenclature vide. Les deux rendaient le meme resultat — aucun
+    # metre —, et ce silence valait « ces profiles ont ete retires » : un lot
+    # dont aucune menuiserie n'avait de nomenclature de debit perdait TOUT
+    # son besoin matiere, et son OF de debit naissait sans une barre. Depuis
+    # que la reprise tourne a chaque « Generer les OF » (1.60.13), le seul
+    # bouton suffisait a le vider. Trois cas donnaient ce silence, et aucun
+    # ne vaut un retrait : le lot saisi a la main ou importe avant que le
+    # lien vers l'ensemble debite n'existe, la nomenclature supprimee ou
+    # archivee, et la ligne Chantier — ou la menuiserie ne fabrique plus
+    # rien et ou c'est l'affaire qui porte la nomenclature. Ils sont
+    # desormais NOMMES dans le fil du lot, et aucun retrait n'a lieu : meme
+    # arbitrage que pour une ligne illisible, une barre en trop se voit au
+    # magasin, une barre manquante arrete la scie.
+    "version": "19.0.1.60.15",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """
