@@ -34,7 +34,12 @@
     # 1.0.67 : GED par projet. Chaque projet recoit dans son dossier
     # Documents les sous-dossiers A_FINANCIER, B_CDES FRS, C_PLANS et D_PROD ;
     # les projets existants sont rattrapes par migrations/19.0.1.0.67.
-    "version": "19.0.1.0.67",
+    # 1.0.68 : raccourci « Documents » sur la fiche chantier, a cote de
+    # Taches et Dashboard. Il fallait passer par le tableau de bord du
+    # chantier pour l'atteindre. Il ouvre l'ecran Documents natif RESTREINT
+    # au dossier du chantier : la GED porte desormais 78 328 dossiers, et
+    # l'arbre complet mettait plusieurs secondes a s'afficher.
+    "version": "19.0.1.0.68",
     "depends": [
         "sale_management",
         "custom",
