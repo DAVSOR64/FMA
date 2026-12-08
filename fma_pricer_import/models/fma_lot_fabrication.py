@@ -383,6 +383,19 @@ class FmaLotFabrication(models.Model):
                 besoin[profile] = besoin.get(profile, 0.0) + metres * facteur
         return besoin, refus
 
+    @api.model
+    def _barres_pour(self, metres, longueur):
+        """Combien de barres de ``longueur`` pour couvrir ``metres``.
+
+        Au-dessus, et en entier : une demi-barre ne se commande pas. Le
+        1e-6 evite qu'un quotient exactement rond — 19,50 m en barres de
+        6,50 — ne monte d'une barre sur un bruit de flottant. Meme motif
+        que la scission des achats partages (_scinder_une_ligne_achat).
+        """
+        if longueur <= 0:
+            return 0.0
+        return float(math.ceil(metres / longueur - 1e-6))
+
     def _appliquer_besoin_nomenclatures(self, besoin, mesurable=True):
         """Ecrit l'ecart dans le besoin matiere. Rend (rapport, refus).
 
@@ -412,8 +425,25 @@ class FmaLotFabrication(models.Model):
                     "modifié.", article=profile.display_name))
                 continue
 
+            # LE NOMBRE DE BARRES SE RECALCULE SUR LE TOTAL, jamais par
+            # increment. On ajoutait a ce qu'on avait les barres qu'il
+            # fallait pour l'ECART seul, sans regarder ce qui restait de
+            # libre dans la derniere barre deja comptee : 13 m tiennent dans
+            # 3 barres de 6,50 m — 19,50 m de capacite —, et les 2,30 m de
+            # plus en reclamaient une quatrieme alors que la troisieme etait
+            # a peine entamee. Sur A24-01-00211/1, 15,30 m ressortaient en
+            # 4 barres quand LOGIKAL en annonce 3. Le meme travers jouait a
+            # la baisse, par barres entieres liberees.
+            #
+            # LE PLAN DE COUPE DU PRICER N'EST PAS PERDU POUR AUTANT. Il
+            # peut demander plus que le quotient — la chute que le nesting
+            # laisse —, et c'est pourquoi on ne touche la ligne QUE lorsque
+            # l'ecart depasse la tolerance : un lot dont la nomenclature n'a
+            # pas bouge garde ses barres telles que le pricer les a posees.
+            # Des qu'elle bouge, en revanche, ce plan ne vaut plus, et le
+            # quotient est la seule mesure dont on dispose.
+            barres = self._barres_pour(metres, longueur)
             if not ligne:
-                barres = math.ceil(metres / longueur)
                 avant = 0.0
                 ligne = Ligne.create({
                     "lot_id": self.id,
@@ -425,10 +455,6 @@ class FmaLotFabrication(models.Model):
                 })
             else:
                 avant = ligne.product_qty
-                if ecart > 0:
-                    barres = avant + math.ceil(ecart / longueur)
-                else:
-                    barres = max(0.0, avant - math.floor(-ecart / longueur))
                 ligne.product_qty = barres
 
             ligne.debit_length = metres

@@ -246,7 +246,21 @@
     # desormais NOMMES dans le fil du lot, et aucun retrait n'a lieu : meme
     # arbitrage que pour une ligne illisible, une barre en trop se voit au
     # magasin, une barre manquante arrete la scie.
-    "version": "19.0.1.60.15",
+    # 1.60.16 : le NOMBRE DE BARRES se recalcule sur le total, et non par
+    # increment. On ajoutait a ce qu'on avait les barres qu'il fallait pour
+    # l'ECART seul, sans regarder ce qui restait de libre dans la derniere
+    # barre deja comptee : 13 m tiennent dans 3 barres de 6,50 m — 19,50 m
+    # de capacite —, et les 2,30 m de plus en reclamaient une quatrieme
+    # alors que la troisieme etait a peine entamee. Sur A24-01-00211/1,
+    # 15,30 m ressortaient en 4 barres quand LOGIKAL en donne 3. Le meme
+    # travers jouait a la baisse, par barres entieres liberees.
+    #
+    # LE PLAN DE COUPE DU PRICER N'EST PAS PERDU : on ne touche la ligne que
+    # lorsque l'ecart depasse la tolerance, donc un lot dont la nomenclature
+    # n'a pas bouge garde ses barres telles que le pricer les a posees —
+    # chute du nesting comprise. Des que la nomenclature bouge, ce plan ne
+    # vaut plus, et le quotient est la seule mesure dont on dispose.
+    "version": "19.0.1.60.16",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """
