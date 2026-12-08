@@ -200,7 +200,31 @@
     # colonne date_besoin_matiere, et la migration ne serait jamais
     # franchie. D'ou ce bond, et le repertoire de migration renomme en
     # 19.0.1.60.11 — une migration ne se joue qu'au passage de SON numero.
-    "version": "19.0.1.60.11",
+    # 1.60.12 : reprise des nomenclatures de debit — les profiles supprimes
+    # sont retires, et le bouton reste disponible avant l'OF de debit.
+    # Deux trous du premier correctif, constates sur A24-01-00212/2 :
+    #   - un profile RETIRE d'une nomenclature n'y figure plus, donc la
+    #     reprise ne le voyait pas : ses barres restaient au besoin matiere,
+    #     dans l'OF de debit et dans les achats (CZ20007, FZ16561). On
+    #     parcourt desormais aussi les lignes absentes des nomenclatures.
+    #     Rien n'est retire si une nomenclature resiste a la mesure : un
+    #     absent peut l'etre faute de lecture.
+    #   - le bouton ne s'affichait que sur alerte, or la migration a date le
+    #     besoin matiere des lots existants sur leur write_date, qu'une
+    #     ecriture ulterieure repousse apres la modification. Il est
+    #     desormais offert des que la reprise a un sens : lot vivant, pas
+    #     encore d'OF de debit.
+    # 1.60.13 : « Generer les OF » reprend les nomenclatures de debit tout
+    # seul. Le metier corrige les nomenclatures puis genere : le bouton
+    # intermediaire etait une etape de plus, et le blocage qui l'imposait
+    # reposait sur une detection PAR DATES qui se trompe sur les lots
+    # migres. La reprise compare desormais les nomenclatures au besoin
+    # matiere lui-meme, juste quelle que soit la date, et tourne a chaque
+    # generation. Tolerance portee a 1 cm par article, et plus aucun message
+    # poste quand rien ne bouge : sinon le fil du lot deviendrait illisible.
+    # Une nomenclature illisible n'arrete plus la generation — elle est
+    # signalee, et on continue.
+    "version": "19.0.1.60.13",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """

@@ -233,9 +233,29 @@ class FmaLotFabrication(models.Model):
     # ------------------------------------------------------------------
     # Reprendre les nomenclatures de debit dans le besoin matiere
     # ------------------------------------------------------------------
-    #: En deca, l'ecart ne vaut pas qu'on touche a une ligne : un millimetre
-    #: sur une barre de six metres, c'est du bruit de conversion.
-    TOLERANCE_METRE = 0.001
+    #: En deca, l'ecart ne vaut pas qu'on touche a une ligne : un centimetre
+    #: par article sur des barres de six metres, c'est du bruit de
+    #: conversion. Le seuil compte depuis que la reprise est AUTOMATIQUE a la
+    #: generation des OF : sous ce bruit, un lot dont rien n'a change ne doit
+    #: ni voir ses lignes reecrites, ni recevoir un message dans son fil.
+    TOLERANCE_METRE = 0.01
+
+    of_debit_actif = fields.Boolean(
+        string="OF de débit actif",
+        compute="_compute_of_debit_actif",
+        help="Un OF de débit ni terminé ni annulé existe : ses composants "
+        "sont figés, le besoin matière ne se reprend plus.",
+    )
+
+    @api.depends("production_ids.lot_production_type", "production_ids.state")
+    def _compute_of_debit_actif(self):
+        """Pour la vue seulement — le bouton s'affiche tant qu'il sert.
+
+        Non stocke : il se lit sur les ordres, qui portent deja l'etat, et
+        l'export Power BI lit le lot colonne par colonne.
+        """
+        for lot in self:
+            lot.of_debit_actif = bool(lot._of_debit_actif())
 
     def action_reprendre_nomenclatures_debit(self):
         """Reporte les nomenclatures de debit dans le besoin matiere du lot.
@@ -269,13 +289,33 @@ class FmaLotFabrication(models.Model):
             raise UserError(_(
                 "L'OF de débit %s existe déjà : annulez les OF du lot pour "
                 "reprendre le besoin matière.", debit.display_name))
+        self._reprendre_nomenclatures_debit()
+        return True
 
+    def _reprendre_nomenclatures_debit(self):
+        """Le report lui-meme, SANS jamais lever. Rend (rapport, refus).
+
+        Separe du bouton pour que « Generer les OF » puisse l'appeler : un
+        geste qui prepare la production ne doit pas echouer sur une
+        nomenclature illisible, il doit faire ce qu'il peut et le dire.
+
+        Les gardes — lot vivant, pas d'OF de debit actif — restent chez
+        l'appelant : le bouton les signale a l'utilisateur, la generation
+        se contente de passer son tour.
+        """
+        self.ensure_one()
         besoin, refus = self._besoin_des_nomenclatures_debit()
-        rapport, refus_barres = self._appliquer_besoin_nomenclatures(besoin)
+        rapport, refus_barres = self._appliquer_besoin_nomenclatures(
+            besoin, mesurable=not refus)
+        refus = refus + refus_barres
 
         self.date_besoin_matiere = fields.Datetime.now()
-        self._rendre_compte_reprise(rapport, refus + refus_barres)
-        return True
+        # LE SILENCE QUAND RIEN NE BOUGE. La reprise tourne desormais a
+        # chaque generation d'OF : poster un message « rien a changer » a
+        # chaque fois noierait le fil du lot, et on cesserait de le lire.
+        if rapport or refus:
+            self._rendre_compte_reprise(rapport, refus)
+        return rapport, refus
 
     def _besoin_des_nomenclatures_debit(self):
         """``({article: metres}, [lignes non mesurables])`` pour tout le lot."""
@@ -297,8 +337,12 @@ class FmaLotFabrication(models.Model):
                 besoin[profile] = besoin.get(profile, 0.0) + metres * facteur
         return besoin, refus
 
-    def _appliquer_besoin_nomenclatures(self, besoin):
-        """Ecrit l'ecart dans le besoin matiere. Rend (rapport, refus)."""
+    def _appliquer_besoin_nomenclatures(self, besoin, mesurable=True):
+        """Ecrit l'ecart dans le besoin matiere. Rend (rapport, refus).
+
+        ``mesurable`` dit si TOUTES les nomenclatures du lot ont pu etre
+        lues. Quand l'une resiste, on ne retire rien : voir plus bas.
+        """
         self.ensure_one()
         Ligne = self.env["fma.lot.material.line"]
         par_article = {l.product_id: l for l in self.material_line_ids}
@@ -347,6 +391,54 @@ class FmaLotFabrication(models.Model):
                 "%(mav).3f → %(map).3f m",
                 article=profile.display_name,
                 bav=avant, bap=barres, mav=importe, map=metres))
+
+        # LES PROFILES RETIRES DES NOMENCLATURES.
+        #
+        # La boucle ci-dessus ne parcourt que ce que les nomenclatures
+        # DISENT. Un profile qu'on en a retire n'y figure plus : ses barres
+        # restaient donc au besoin matiere, et de la dans l'OF de debit et
+        # dans les achats. Constate sur A24-01-00212/2 — CZ20007 et FZ16561
+        # supprimes des nomenclatures, toujours commandes.
+        #
+        # ON NE RETIRE RIEN SI UNE NOMENCLATURE N'EST PAS MESURABLE. Un
+        # article absent de `besoin` peut alors l'etre parce qu'on n'a pas su
+        # lire sa ligne, et non parce qu'on l'a supprime. Entre retirer a
+        # tort et laisser en trop, on laisse : une barre en trop se voit au
+        # magasin, une barre manquante arrete la scie.
+        if not mesurable:
+            refus.append(_(
+                "Retraits non faits : une nomenclature n'est pas mesurable. "
+                "Un profilé absent peut l'être faute de lecture, et non "
+                "parce qu'il a été supprimé."))
+            return rapport, refus
+
+        # SEULES LES LIGNES QUI VIENNENT DE L'IMPORT. Une ligne ajoutee a la
+        # main n'a pas de debit_length : personne ne l'a deduite d'un plan de
+        # coupe, et ce n'est pas a nous de la defaire.
+        retires = self.material_line_ids.filtered(
+            lambda l: l.product_id not in besoin and l.debit_length > 0)
+        for ligne in retires:
+            profile = ligne.product_id
+            longueur = ligne.bar_length or (
+                profile.x_studio_longueur_m
+                if "x_studio_longueur_m" in profile._fields else 0.0) or 0.0
+            if not longueur:
+                refus.append(_(
+                    "%(article)s : retiré des nomenclatures, mais sa longueur "
+                    "de barre est inconnue. Ses barres restent en place.",
+                    article=profile.display_name))
+                continue
+            avant = ligne.product_qty
+            barres = max(
+                0.0, avant - math.floor(ligne.debit_length / longueur))
+            nom = profile.display_name
+            if barres <= 0:
+                ligne.unlink()
+            else:
+                ligne.write({"product_qty": barres, "debit_length": 0.0})
+            rapport.append(_(
+                "%(article)s : retiré des nomenclatures, %(bav)s → %(bap)s "
+                "barre(s)", article=nom, bav=avant, bap=barres))
         return rapport, refus
 
     def _rendre_compte_reprise(self, rapport, refus):
@@ -361,39 +453,43 @@ class FmaLotFabrication(models.Model):
         else:
             corps.append(_(
                 "<b>Besoin matière repris des nomenclatures de débit</b> : "
-                "rien à changer, l'écart est inférieur au millimètre."))
+                "aucune quantité n'a changé."))
         if refus:
             corps.append(_(
                 "<br/><b>Non repris</b> :<br/>%s", "<br/>".join(refus)))
         self.message_post(body="".join(corps))
 
     def action_generate_orders(self):
-        """Refuse de generer les OF sur un besoin matiere perime.
+        """Reprend les nomenclatures de debit, puis genere.
 
-        Generer l'OF de debit fige ses composants, et les achats partent
-        dans la foulee. Si une nomenclature de debit a bouge depuis
-        l'import, ce qu'on va fabriquer et acheter n'est deja plus ce que le
-        bureau d'etudes vient de corriger — et c'est precisement ce que
-        personne ne voyait.
+        LE METIER TRAVAILLE AINSI : on corrige les nomenclatures de debit,
+        puis on clique sur « Generer les OF ». Le bouton intermediaire etait
+        une etape de plus, et le blocage qui l'imposait reposait sur une
+        DETECTION PAR DATES — la date du besoin matiere contre celle des
+        nomenclatures — qui se trompe sur les lots migres : leur date a ete
+        posee au write_date, qu'une ecriture ulterieure repousse apres la
+        modification. On ne bloquait donc pas ceux qui en avaient le plus
+        besoin, et on bloquait les autres pour rien.
 
-        UN LOT QUI A DEJA SON OF DE DEBIT N'EST PAS BLOQUE : on relance
-        souvent ce bouton pour un assemblage ajoute, et il serait absurde de
-        le refuser pour un besoin matiere qu'il ne touchera plus de toute
-        facon.
+        On reprend desormais SYSTEMATIQUEMENT, juste avant de generer. La
+        reprise compare les nomenclatures au besoin matiere lui-meme, pas
+        des horodatages : elle est juste quelle que soit la date. Et elle ne
+        touche rien ni ne dit rien quand rien n'a change — cf. la tolerance
+        d'un centimetre.
+
+        UN LOT QUI A DEJA SON OF DE DEBIT EST LAISSE TEL QUEL : ses
+        composants sont figes, le besoin matiere ne les atteint plus. On
+        relance souvent ce bouton pour un assemblage ajoute.
+
+        UNE NOMENCLATURE ILLISIBLE N'ARRETE PAS LA GENERATION. La reprise
+        ne retire alors rien, le dit dans le fil du lot, et on continue :
+        refuser de produire pour une ligne qu'on ne sait pas mesurer serait
+        hors de proportion.
         """
         for lot in self:
+            if lot.state in ("done", "cancel"):
+                continue
             if lot._of_debit_actif():
                 continue
-            modifiees = lot._nomenclatures_debit_modifiees()
-            if not modifiees:
-                continue
-            raise UserError(_(
-                "Les nomenclatures de débit de ces articles ont été "
-                "modifiées après l'import : %(detail)s.\n\n"
-                "Cliquez sur « Reprendre les nomenclatures de débit » sur le "
-                "lot, ou réimportez le fichier LOGIKAL, avant de générer les "
-                "OF.",
-                detail=", ".join(sorted(
-                    a.display_name or "?" for a in modifiees)),
-            ))
+            lot._reprendre_nomenclatures_debit()
         return super().action_generate_orders()
