@@ -353,6 +353,21 @@ class TestAjustementBarres(AjustementCommon, TransactionCase):
         self.assertFalse(refus)
         self.assertEqual(self._barres(), 12.0)
 
+    def test_405_sans_repere_rien_n_est_ajuste(self):
+        """Une ligne LOGIKAL sans repere ne doit surtout pas doubler.
+
+        Le cas se presente sur un lot que la migration du 09/12/2026 n'a pas
+        vu, ou sur une ligne creee entre la livraison du code et cette
+        migration. Lue sans garde, elle passerait pour un profile dont la
+        nomenclature vient d'apparaitre : l'ecart vaudrait ses 64 m, et les
+        barres passeraient de 12 a 22.
+        """
+        self._ligne_matiere(self.profile).bom_debit_length_import = 0.0
+        rapport, refus = self._ajuster()
+        self.assertFalse(rapport)
+        self.assertTrue(refus, "le lot doit dire qu'il n'a pas de repère")
+        self.assertEqual(self._barres(), 12.0)
+
     def test_41_comparer_ne_change_rien(self):
         """Le bouton poste le tableau et n'ecrit pas une barre."""
         self._nomenclature(66.03)

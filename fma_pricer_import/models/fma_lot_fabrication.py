@@ -542,6 +542,21 @@ class FmaLotFabrication(models.Model):
                 if "x_studio_longueur_m" in profile._fields else 0.0) or 0.0
 
             if ligne:
+                # SANS REPERE, ON NE COMPARE RIEN. Une ligne qui vient de
+                # LOGIKAL mais dont le repere n'a jamais ete pris — un lot
+                # que la migration du 09/12/2026 n'a pas vu, une ligne creee
+                # entre la livraison du code et cette migration — serait lue
+                # comme un profile dont la nomenclature vient d'apparaitre :
+                # l'ecart vaudrait TOUS ses metres, et les barres
+                # doubleraient. On le dit et on passe.
+                if (not ligne.bom_debit_length_import
+                        and ligne.pricer_debit_length):
+                    refus.append(_(
+                        "%(article)s : le repère des nomenclatures n'a jamais "
+                        "été pris sur cette ligne. Rien n'a été ajusté — "
+                        "redéposez le fichier du lot pour le reprendre.",
+                        article=profile.display_name))
+                    continue
                 ecart = metres - ligne.bom_debit_length_import
                 if abs(ecart) < self.SEUIL_ECART_METRE:
                     continue
