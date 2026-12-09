@@ -13,10 +13,9 @@ c'est l'affaire :
   archivee. Rien ne part a la confirmation. Elles se vendent, s'expedient et
   se facturent, et c'est tout ce qu'on leur demande.
 
-  L'article reste STOCKABLE. Un article non stockable ne porte pas de numero
-  de serie, et l'atelier y perdrait ses etiquettes et ses casiers ; c'est
-  l'OF d'affaire qui produira ces menuiseries en co-produits, chacune avec
-  son numero ;
+  L'article reste STOCKABLE -- c'est l'OF d'affaire qui produira ces
+  menuiseries en co-produits, et le stock doit pouvoir les porter --, mais il
+  N'EST PLUS SUIVI AU NUMERO DE SERIE : cf. _chantier_retirer_le_suivi ;
 
 * **une ligne porte l'affaire** : article fabrique MTO, quantite 1, prix de
   vente 0. C'est elle qui tire tout -- une nomenclature unique qui porte TOUS
@@ -167,6 +166,50 @@ class FmaPricerEngineChantier(models.AbstractModel):
             _logger.info(
                 "Chantier : nomenclature(s) de %s archivée(s) — l'affaire "
                 "porte désormais la fabrication.", product.default_code)
+
+        self._chantier_retirer_le_suivi(tmpl)
+
+    def _chantier_retirer_le_suivi(self, tmpl):
+        """Plus de numero de serie sur une menuiserie de Chantier.
+
+        LE SUIVI AU NUMERO DE SERIE EST FAIT POUR LE DIFFUS, ou l'atelier
+        declare menuiserie par menuiserie : une ligne de quatre donne un OF
+        de quatre, et sans suivi, declarer la premiere obligerait a creer un
+        reliquat de trois. Chaque exemplaire garde ainsi son identite, son
+        etiquette et son casier, jusqu'au SAV. C'est sqlite_connector qui le
+        pose a la creation de l'article, sans savoir sur quelle ligne de
+        production l'affaire tombera.
+
+        LE CHANTIER DECLARE L'AFFAIRE D'UN BLOC : deux ordres, un debit et un
+        assemblage, et plus personne pour scanner un exemplaire. Les numeros
+        n'etaient donc lus par rien -- et Odoo en exigeait pourtant un par
+        menuiserie a la cloture de l'OF d'affaire, puisque ses co-produits
+        sont suivis. Autant de numeros poses, et autant d'etiquettes
+        imprimees, pour personne.
+
+        ODOO PEUT REFUSER, quand des exemplaires numerotes sont deja en
+        stock. L'import ne s'arrete pas pour autant : c'est note au journal,
+        l'article garde son suivi, et le lot posera ses numeros comme avant
+        -- il ne le fait que pour les articles qui en reclament. Deux
+        etiquettes sortiront quand meme : elles ne dependent plus des
+        numeros.
+        """
+        if tmpl.tracking == "none":
+            return
+        try:
+            with self.env.cr.savepoint():
+                tmpl.write({"tracking": "none"})
+        except Exception:  # noqa: BLE001 — l'import ne tombe pas pour ca
+            _logger.warning(
+                "Chantier : le suivi au numéro de série de %s n'a pas pu "
+                "être retiré — des exemplaires numérotés sont probablement "
+                "déjà en stock. L'OF d'affaire les numérotera comme avant.",
+                tmpl.default_code or tmpl.name, exc_info=True)
+        else:
+            _logger.info(
+                "Chantier : %s n'est plus suivi au numéro de série — "
+                "l'affaire se déclare d'un bloc.",
+                tmpl.default_code or tmpl.name)
 
     # ------------------------------------------------------------------
     # L'article de l'affaire

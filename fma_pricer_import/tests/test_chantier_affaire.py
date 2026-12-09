@@ -7,9 +7,14 @@ moitie faites :
 * une menuiserie de Chantier ne doit RIEN declencher a la confirmation. Si
   une route « Fabriquer » ou MTO lui reste, l'appro recree un OF par
   menuiserie et on retrouve exactement ce que cette ligne supprime ;
-* elle doit rester STOCKABLE. C'est ce qui lui garde un numero de serie,
-  donc l'etiquette et le casier de l'atelier. Un article non stockable
-  n'en porte pas, et la perte serait silencieuse.
+* elle doit rester STOCKABLE : c'est l'OF d'affaire qui la produit, en
+  co-produit, et le stock doit pouvoir la porter. Un article non stockable
+  ne recevrait rien de l'atelier, et la perte serait silencieuse ;
+* elle ne doit PLUS ETRE SUIVIE A L'EXEMPLAIRE. Le numero de serie sert au
+  Diffus, ou l'atelier declare menuiserie par menuiserie. Une affaire
+  Chantier se declare d'un bloc et sort deux etiquettes — le debit,
+  l'assemblage — : les numeros n'etaient lus par rien, et Odoo en exigeait
+  pourtant un par exemplaire a la cloture de l'OF d'affaire.
 
 CE QU'ILS NE FONT PAS. Ils ne rejouent pas un import complet : cela
 demanderait un fichier pricer et le parametrage FMA (entrepots, types
@@ -32,10 +37,14 @@ class TestChantierAffaire(TransactionCase):
             "stock.route_warehouse0_mto", raise_if_not_found=False)
 
         cls.client = cls.env["res.partner"].create({"name": "Client Chantier"})
+        # Suivie a l'exemplaire, comme sqlite_connector la cree : il ne sait
+        # pas, a la creation de l'article, sur quelle ligne de production
+        # l'affaire tombera.
         cls.menuiserie = cls.env["product.product"].create({
             "name": "Menuiserie Chantier TEST",
             "default_code": "TEST-CH-MEN",
             "is_storable": True,
+            "tracking": "serial",
         })
         cls.commande = cls.env["sale.order"].create({
             "partner_id": cls.client.id,
@@ -68,12 +77,32 @@ class TestChantierAffaire(TransactionCase):
             self.assertNotIn(self.mto, tmpl.route_ids, "MTO laissee")
 
     def test_la_menuiserie_reste_stockable(self):
-        """Sans quoi elle perdrait ses numeros de serie, donc les etiquettes."""
+        """Sans quoi l'OF d'affaire ne pourrait pas la produire."""
         self.moteur._chantier_rendre_vendable(self.menuiserie)
         self.assertTrue(
             self.menuiserie.product_tmpl_id.is_storable,
-            "non stockable, la menuiserie ne porte plus de numero de serie : "
-            "l'atelier perd etiquettes et casiers")
+            "non stockable, la menuiserie ne peut pas sortir en co-produit "
+            "de l'OF d'affaire : rien n'entre en stock, rien ne se livre")
+
+    def test_la_menuiserie_n_est_plus_suivie_a_l_exemplaire(self):
+        """Deux etiquettes par affaire, donc plus de numero par menuiserie.
+
+        Et ce n'est pas qu'une question d'etiquettes : les co-produits d'un
+        OF d'affaire sont suivis comme leurs articles, et Odoo reclame alors
+        un numero par exemplaire avant de clore l'ordre.
+        """
+        self.assertEqual(self.menuiserie.tracking, "serial")
+        self.moteur._chantier_rendre_vendable(self.menuiserie)
+        self.assertEqual(
+            self.menuiserie.product_tmpl_id.tracking, "none",
+            "suivie a l'exemplaire, l'affaire exigerait un numero par "
+            "menuiserie a la cloture, que plus rien ne lit")
+
+    def test_un_article_deja_sans_suivi_ne_bouge_pas(self):
+        """Idempotent : l'import repasse a chaque depot de fichier."""
+        self.moteur._chantier_rendre_vendable(self.menuiserie)
+        self.moteur._chantier_rendre_vendable(self.menuiserie)
+        self.assertEqual(self.menuiserie.product_tmpl_id.tracking, "none")
 
     def test_la_nomenclature_de_la_menuiserie_est_archivee_pas_supprimee(self):
         """Une affaire passee du Diffus au Chantier en a deja une."""

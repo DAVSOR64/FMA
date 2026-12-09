@@ -324,7 +324,32 @@
     #
     # Et un manque ne s'ecrit plus qu'une fois : il etait repete par
     # menuiserie, 74 lignes pour 14 faits.
-    "version": "19.0.1.64.0",
+    # 1.65.0 : UNE MENUISERIE DE CHANTIER N'EST PLUS SUIVIE A
+    # L'EXEMPLAIRE. Le numero de serie est fait pour le Diffus, ou l'atelier
+    # declare menuiserie par menuiserie : une ligne de quatre donne un OF de
+    # quatre, et sans suivi, declarer la premiere obligerait a creer un
+    # reliquat de trois. Chaque exemplaire garde ainsi son identite, son
+    # etiquette et son casier, jusqu'au SAV. C'est sqlite_connector qui pose
+    # ce suivi a la creation de l'article, sans savoir sur quelle ligne de
+    # production l'affaire tombera.
+    #
+    # LE CHANTIER DECLARE L'AFFAIRE D'UN BLOC : deux ordres, un debit et un
+    # assemblage, et deux etiquettes. Plus personne ne scanne un exemplaire,
+    # donc plus rien ne lisait ces numeros — et Odoo en exigeait pourtant un
+    # par menuiserie a la cloture de l'OF d'affaire, puisque ses co-produits
+    # sont suivis comme leurs articles. Autant de numeros poses, et autant
+    # d'etiquettes imprimees, pour personne. L'import retire donc le suivi
+    # au meme endroit qu'il retire les routes et archive la nomenclature :
+    # _chantier_rendre_vendable, par ou passe chaque menuiserie de chaque
+    # import de Chantier.
+    #
+    # ODOO PEUT REFUSER le changement — des exemplaires numerotes deja en
+    # stock. L'import ne tombe pas pour autant : c'est note au journal,
+    # l'article garde son suivi, et l'OF d'affaire posera ses numeros comme
+    # avant (il ne le fait que pour les articles qui en reclament). Les deux
+    # etiquettes sortent dans les deux cas : elles ne dependent plus des
+    # numeros.
+    "version": "19.0.1.65.0",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """

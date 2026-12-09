@@ -7,7 +7,23 @@
     # l'OF d'assemblage d'affaire : leurs etiquettes se lisent dans
     # fma_series_menuiserie_ids, le scan ouvre cet ordre, et l'etiquette
     # garde la complexite de LA menuiserie, pas celle de l'affaire.
-    "version": "19.0.1.7.0",
+    # 1.8.0 : LIGNE CHANTIER, DEUX ETIQUETTES PAR AFFAIRE — le debit et
+    # l'assemblage —, et non une par menuiserie. L'affaire se declare d'un
+    # bloc : ses menuiseries n'ont plus ni casier ni numero a elles, et en
+    # imprimer autant que l'affaire en compte ne donnait qu'un paquet que
+    # personne ne scannait. L'OF d'affaire tombe donc dans le cas general :
+    # une etiquette, au numero de l'ordre en Code128, repere « ASSEMBLAGE »
+    # et la complexite de TOUTE l'affaire — « A*2 B*1 » —, qui est bien ce
+    # que cette etiquette doit dire puisqu'elle est la seule.
+    #
+    # LE DEBIT SORT PREMIER, ET C'EST DESORMAIS DIT. L'ordre du paquet suit
+    # celui de l'atelier. En Diffus, le debit sortait premier par accident :
+    # il n'a pas de ligne de lot, donc un rang de 0 quand les assemblages
+    # comptent a partir de 10. En Chantier, l'OF d'affaire n'en a pas non
+    # plus, et le numero d'ordre tranchait alors — celui du debit est le plus
+    # recent des deux, puisque le MTO cree l'assemblage a la confirmation de
+    # la commande. L'assemblage sortait premier.
+    "version": "19.0.1.8.0",
     "category": "Manufacturing",
     "summary": "Une etiquette par menuiserie : declaration de fabrication au "
                "scan, localisation et SAV au numero de serie",

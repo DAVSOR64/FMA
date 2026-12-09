@@ -8,6 +8,11 @@ celui du casier que le magasin garnit.
 Tout le module tient dans une phrase : **une étiquette = une menuiserie = un
 numéro de série = un ordre de fabrication**.
 
+**Sauf en ligne Chantier**, où l'affaire se fabrique d'un bloc : deux ordres
+— un débit, un assemblage — donc **deux étiquettes par affaire**, au numéro
+de l'ordre, et non une par menuiserie. Les menuiseries y sortent en
+co-produits de l'OF d'affaire, sans numéro de série ni casier à elles.
+
 ## Ce que le module apporte
 
 | Besoin | Réponse |

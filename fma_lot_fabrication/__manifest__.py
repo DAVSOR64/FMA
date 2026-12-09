@@ -231,7 +231,13 @@
     # nomenclature : y additionner les quantites des ordres par menuiserie
     # multiplierait chacun de ses composants. Ces ordres sont alors des
     # doublons, et ils sont annules — sauf ceux qui ont demarre.
-    "version": "19.0.1.120.5",
+    # 1.120.6 : la documentation du Chantier suit le retrait du suivi a
+    # l'exemplaire (cf. fma_pricer_import 1.65.0) : une affaire ne pose plus
+    # de numero de serie, et la numerotation des co-produits ne joue que
+    # pour les articles restes suivis, auxquels Odoo en reclame un a la
+    # cloture. Aucun changement de comportement ici : la boucle filtrait
+    # deja sur le suivi de l'article.
+    "version": "19.0.1.120.6",
     "category": "Manufacturing",
     "summary": "Mise en lot des menuiseries : commerce (devis) -> production (OF debit + OF assemblage)",
     "description": """

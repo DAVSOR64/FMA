@@ -16,6 +16,7 @@ from odoo import _, api, models
 from odoo.exceptions import UserError
 
 from .stock_lot import (
+    fma_complexite_courte,
     fma_complexite_etiquette,
     fma_entete_affaire,
     fma_lot_court,
@@ -105,32 +106,43 @@ class MrpProduction(models.Model):
     def _fma_ordre_etiquettes(self):
         """Dans l'ordre de la liste de quincaillerie : ligne de lot, puis
         rang de l'ordre. Le paquet d'etiquettes se pose ainsi sur les
-        casiers sans avoir a chercher."""
+        casiers sans avoir a chercher.
+
+        LE DEBIT D'ABORD, ET DIT EXPLICITEMENT : l'ordre du paquet suit celui
+        de l'atelier. En Diffus, il sortait deja premier par accident — il
+        n'a pas de ligne de lot, donc un rang de 0 quand les assemblages
+        comptent a partir de 10. En Chantier, l'OF d'affaire n'a pas de ligne
+        de lot non plus, et le numero d'ordre tranchait alors : celui du
+        debit est le plus recent des deux, puisque le MTO cree l'assemblage a
+        la confirmation de la commande. L'assemblage sortait premier.
+        """
         return self.sorted(lambda mo: (
             mo.lot_fabrication_id.id or 0,
+            0 if mo.lot_production_type == "debit" else 1,
             mo.lot_line_id.sequence or 0,
             mo.lot_line_id.id or 0,
             mo.id,
         ))
 
     def _fma_etiquettes(self):
-        """Une etiquette par menuiserie. Un ordre sans numero de serie —
-        article non suivi — recoit une etiquette a son propre numero : le
-        poste de scan sait aussi le lire."""
+        """Une etiquette par menuiserie — ou par ORDRE en ligne Chantier.
+
+        Un ordre sans numero de serie — article non suivi, OF de debit, OF
+        d'affaire — recoit une etiquette a son propre numero : le poste de
+        scan sait aussi le lire.
+        """
         etiquettes = []
         for ordre in self._fma_ordre_etiquettes():
             if ordre.state == "cancel":
                 continue
-            if ordre.fma_of_affaire and ordre.fma_series_menuiserie_ids:
-                # Ligne Chantier : un seul ordre, une etiquette par
-                # menuiserie, dans l'ordre des lignes du lot puis des rangs.
-                lignes = ordre.lot_fabrication_id.line_ids
-                rang = {l.product_id.id: (l.sequence or 0, l.id) for l in lignes}
-                for serie in ordre.fma_series_menuiserie_ids.sorted(
-                        lambda s: (rang.get(s.product_id.id, (0, 0)), s.name)):
-                    etiquettes.append(serie._fma_etiquette_vals(ordre))
-                continue
-            if ordre.lot_producing_ids:
+            # LIGNE CHANTIER : DEUX ETIQUETTES POUR L'AFFAIRE, pas une par
+            # menuiserie. L'affaire se declare d'un bloc — un OF de debit,
+            # un OF d'assemblage —, et l'OF d'affaire tombe donc dans le cas
+            # general ci-dessous : une etiquette, au numero de l'ordre. Les
+            # menuiseries n'ont plus ni casier ni numero a elles, et en
+            # imprimer autant que l'affaire en compte ne donnait que des
+            # etiquettes que personne ne scannait.
+            if ordre.lot_producing_ids and not ordre.fma_of_affaire:
                 for serie in ordre.lot_producing_ids:
                     etiquettes.append(serie._fma_etiquette_vals(ordre))
                 continue
@@ -161,15 +173,27 @@ class MrpProduction(models.Model):
                 # L'OF de debit ne porte pas de repere : il les coupe tous.
                 # Son article s'appelle « <affaire>_DEB », dont la regle
                 # generale tirerait « DEB » — un sigle qui ne dit rien de loin
-                # sur un casier. On ecrit le mot.
+                # sur un casier. On ecrit le mot. Meme raison pour l'OF
+                # d'affaire, dont l'article s'appelle « <affaire>_AFF » : son
+                # etiquette couvre l'assemblage de toute l'affaire.
                 "repere": _("DÉBIT")
                 if ordre.lot_production_type == "debit"
-                else ((produit.default_code or "").rpartition("_")[2]
-                      or produit.default_code or ""),
+                else (_("ASSEMBLAGE") if ordre.fma_of_affaire
+                      else ((produit.default_code or "").rpartition("_")[2]
+                            or produit.default_code or "")),
                 # Le debit ne porte pas de complexite : il coupe pour
-                # tout le lot, pas pour une menuiserie.
+                # tout le lot, pas pour une menuiserie. L'OF d'affaire, lui,
+                # porte celle de TOUTE l'affaire — « A*2 B*1 » —, et c'est
+                # bien ce que son etiquette doit dire, puisqu'elle est la
+                # seule : on la lit sur l'ordre, sans passer par le repli de
+                # fma_complexite_etiquette, qui raisonne par menuiserie.
                 "complexite": "" if ordre.lot_production_type == "debit"
-                else fma_complexite_etiquette(ordre, produit),
+                else (fma_complexite_courte(
+                    ordre.x_studio_niveau_de_complexite
+                    if "x_studio_niveau_de_complexite" in ordre._fields
+                    else "")
+                    if ordre.fma_of_affaire
+                    else fma_complexite_etiquette(ordre, produit)),
                 "designation": (produit.display_name or "")[:90],
                 "dimensions": "",
                 "affaire": (

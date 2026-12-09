@@ -24,9 +24,18 @@ CE QUE LE LOT FAIT ICI, en consequence :
   confirmation de la commande ; le lot l'ADOPTE, ou le cree s'il manque. Il
   n'en genere plus un par menuiserie — ils naissaient sans nomenclature
   depuis que les menuiseries n'en ont plus, donc vides ;
-* les menuiseries sortent de cet ordre en CO-PRODUITS, chacune avec son
-  numero de serie, donc son etiquette et son casier. Tout le cout va a
+* les menuiseries sortent de cet ordre en CO-PRODUITS. Tout le cout va a
   elles : l'article de l'affaire n'est pas ce que le client achete.
+
+PLUS DE NUMERO DE SERIE SUR UNE AFFAIRE CHANTIER. Le suivi a l'exemplaire
+sert au Diffus, ou l'atelier declare menuiserie par menuiserie et ou chacune
+porte son etiquette et son casier. Ici, deux ordres se declarent et deux
+etiquettes sortent — le debit, l'assemblage —, et les numeros n'etaient lus
+par rien. L'import retire donc le suivi aux articles des menuiseries
+(cf. fma_pricer_import/models/pricer_chantier.py), et plus aucun numero
+n'est pose. Ce qui suit ne joue que pour les affaires dont les articles sont
+restes suivis — un refus d'Odoo, des exemplaires deja en stock : Odoo exige
+alors un numero par exemplaire a la cloture, et il faut bien le lui donner.
 
 L'ABSORPTION RESTE, POUR LES AFFAIRES DEJA EN ROUTE. Les affaires importees
 avant cette bascule ont un OF par menuiserie, porteur de sa nomenclature :
@@ -60,8 +69,8 @@ class MrpProduction(models.Model):
         index=True,
         readonly=True,
         help="Ordre d'assemblage unique d'une affaire de la ligne Chantier. "
-        "Les menuiseries en sortent en co-produits, chacune avec son "
-        "numero de serie.",
+        "Les menuiseries en sortent en co-produits. Une seule etiquette en "
+        "sort : l'affaire se declare d'un bloc.",
     )
     fma_series_menuiserie_ids = fields.Many2many(
         "stock.lot",
@@ -72,8 +81,10 @@ class MrpProduction(models.Model):
         copy=False,
         readonly=True,
         help="Les numeros de serie que l'OF d'affaire produit en "
-        "co-produits : un par menuiserie. Les etiquettes et le scan s'y "
-        "appuient.",
+        "co-produits, quand les articles des menuiseries sont restes suivis "
+        "a l'exemplaire. Odoo les exige a la cloture ; les etiquettes, "
+        "elles, ne s'y appuient plus — une affaire sort deux etiquettes, "
+        "le debit et l'assemblage.",
     )
 
     def _fma_poser_series_coproduits(self):
@@ -428,11 +439,14 @@ class FmaLotFabrication(models.Model):
         """Pose les menuiseries en co-produits de l'OF d'affaire.
 
         L'ordre produit « _AFF », qui n'est rien de vendable : ce sont les
-        menuiseries qui sortent de l'atelier, chacune avec son numero de
-        serie — donc son etiquette et son casier. Elles sortent en
-        co-produits, et c'est a elles que va TOUT le cout : au prorata de
-        leur cout standard, a defaut de leurs quantites, comme pour le
-        debit.
+        menuiseries qui sortent de l'atelier. Elles sortent en co-produits,
+        et c'est a elles que va TOUT le cout : au prorata de leur cout
+        standard, a defaut de leurs quantites, comme pour le debit.
+
+        AUCUN NUMERO DE SERIE EN TEMPS NORMAL : l'import retire le suivi aux
+        articles des menuiseries de Chantier, et la boucle de numerotation
+        ne trouve alors rien a numeroter. Elle ne sert plus qu'aux articles
+        restes suivis — Odoo exige un numero par exemplaire a la cloture.
 
         Idempotent : une menuiserie deja posee n'est pas reposee, et ses
         numeros ne sont pas recrees.
@@ -479,7 +493,10 @@ class FmaLotFabrication(models.Model):
                 of=ordre.display_name))
             return self.env["stock.move"]
 
-        # Un numero de serie par exemplaire, au nommage habituel.
+        # Un numero de serie par exemplaire, au nommage habituel — pour les
+        # seuls articles restes suivis. Ce n'est plus le cas d'une menuiserie
+        # de Chantier : l'import lui a retire son suivi, puisque l'affaire se
+        # declare d'un bloc et que deux etiquettes suffisent.
         series = self.env["stock.lot"]
         for move in ordre.move_finished_ids.filtered(
                 lambda m: m.product_id != ordre.product_id
@@ -705,8 +722,10 @@ class FmaLotFabrication(models.Model):
                 "sequence": sequence,
             })
 
-        # 5. Un numero de serie par menuiserie, au nommage habituel : les
-        #    etiquettes et les casiers ne changent pas.
+        # 5. Un numero de serie par menuiserie, pour les seuls articles
+        #    restes suivis : Odoo en exige un a la cloture. Une affaire
+        #    importee depuis le retrait du suivi n'en pose aucun, et sort
+        #    deux etiquettes — le debit, l'assemblage.
         series = self.env["stock.lot"]
         for move in finis.filtered(
                 lambda m: m.product_id.tracking == "serial"):
