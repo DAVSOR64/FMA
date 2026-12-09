@@ -25,6 +25,9 @@ from odoo.exceptions import UserError
 from markupsafe import Markup
 
 from odoo.addons.sqlite_connector import noms_articles
+from odoo.addons.sqlite_connector.models.sqlite_connector import (
+    _nombre_logikal,
+)
 from odoo.addons.sqlite_connector.ref_logikal import (
     destination_vitrage,
     ref_logikal,
@@ -65,6 +68,11 @@ PARAM_FOURNISSEUR_ARTICLE_LIBRE = "fma_pricer_import.fournisseur_article_libre"
 
 #: Categorie des vitrages, celle qu'utilise sqlite_connector.
 CATEGORIE_VITRAGE = "__export__.product_category_23_31345211"
+
+#: Categorie des profiles, celle qu'utilise sqlite_connector. Un profile cree
+#: ici doit y tomber comme les siens : c'est de la categorie que decoule la
+#: nature, et de la nature que l'OF de debit sait ce qui se scie.
+CATEGORIE_PROFILE = "__export__.product_category_19_b8423373"
 
 
 #: Operations portees par l'OF de debit. CU (banc) y va aussi : c'est la
@@ -886,6 +894,146 @@ class FmaPricerEngine(models.AbstractModel):
         _logger.info("Import pricer : article %s cree (%s).", code, produit.name)
         return produit
 
+    def _reference_profile(self, piece):
+        """Reference Odoo d'un profile, a la convention de sqlite_connector.
+
+        « TEC GY1114.YANAT.370/C9016.370 » : prefixe du fournisseur, numero de
+        BASE, puis la teinte.
+
+        LE NUMERO DE BASE VIENT DU FICHIER, il n'est pas deduit du code en lui
+        retirant sa premiere lettre comme le fait _reference_article. La
+        deduction se trompe sur les references du chiffreur, qui commencent
+        par X et ne portent aucune lettre de fournisseur : XL60402 donnerait
+        « TEC L60402 » la ou le connecteur ecrit « TEC XL60402 », et l'import
+        creerait un second article au lieu de retrouver le premier.
+        """
+        fournisseur = (getattr(piece, "code_supplier", "")
+                       or getattr(piece, "supplier", ""))
+        base = (getattr(piece, "base_code", "") or "").strip()
+        if not base:
+            # Sans numero de base, la regle generale fait aussi bien : elle
+            # retombe sur le code du fichier.
+            return self._reference_article(piece)
+        prefixe = PREFIXES_FOURNISSEUR.get((fournisseur or "").strip().upper(), "")
+        reference = ("%s %s" % (prefixe, base)).strip() if prefixe else base
+        couleur = (getattr(piece, "color", "") or "").strip()
+        return "%s.%s" % (reference, couleur) if couleur else reference
+
+    def _uom_profile(self, longueur_mm):
+        """L'unite d'un profile cree : la barre de sa longueur.
+
+        REGLE DU CONNECTEUR, A L'IDENTIQUE. Pour un profile il ne lit pas
+        « Units_Unit » mais « Units » — la longueur de barre, 6.5 — et cherche
+        l'unite dont ``x_studio_uom_logical`` porte ce nombre. La comparaison
+        se fait sur des NOMBRES et non sur du texte, la saisie Odoo ecrivant
+        tantot « 6 », tantot « 6.0 », tantot « 6ML » (cf. _nombre_logikal, que
+        l'on importe plutot que de le recopier : la regle doit rester unique).
+
+        Rien a defaut : un profile cree dans une unite inventee ne saurait plus
+        convertir ses metres en barres. Mieux vaut l'unite par defaut de
+        l'article et un besoin qui se signale.
+        """
+        Uom = self.env["uom.uom"].sudo()
+        if longueur_mm <= 0 or "x_studio_uom_logical" not in Uom._fields:
+            return Uom.browse()
+        cible = _nombre_logikal(longueur_mm / 1000.0)
+        if cible is None:
+            return Uom.browse()
+        for unite in Uom.search([]):
+            if _nombre_logikal(unite.x_studio_uom_logical) == cible:
+                return unite
+        return Uom.browse()
+
+    def _fournisseur_logikal(self, nom):
+        """Le fournisseur que LOGIKAL designe, par sa reference.
+
+        Le connecteur rapproche ``ArticleCode_Supplier`` de
+        ``res.partner.x_studio_ref_logikal`` : c'est ce champ qui fait le lien,
+        pas le nom commercial. Son absence n'empeche pas la creation — le
+        connecteur non plus ne la conditionne plus a lui.
+        """
+        nom = (nom or "").strip().upper()
+        Partenaire = self.env["res.partner"].sudo()
+        if not nom or "x_studio_ref_logikal" not in Partenaire._fields:
+            return Partenaire.browse()
+        return Partenaire.search(
+            [("x_studio_ref_logikal", "=ilike", nom)], limit=1)
+
+    def _creer_profile(self, piece, longueur_mm=0.0):
+        """Cree le profile absent, aux regles de sqlite_connector.
+
+        POURQUOI PAS _creer_article. Celui-la est taille pour la
+        quincaillerie : il cree a la piece, dans la categorie par defaut, sans
+        longueur ni nature. Un profile ainsi cree ne saurait plus convertir un
+        besoin en metres en nombre de barres, et l'OF de debit ne le
+        reconnaitrait pas comme quelque chose qui se scie.
+
+        CE QUI N'EST PAS DEVINE : la longueur de barre vient du plan de coupe
+        du fichier, la teinte de la regle du connecteur. Les deux sens d'un
+        bicolore font DEUX articles et c'est voulu — un dormant anodise dehors
+        et blanc dedans n'est pas celui qui est blanc dehors. Les confondre
+        ferait laquer a l'envers.
+        """
+        if piece is None or not (getattr(piece, "code", "") or "").strip():
+            return self.env["product.product"].browse()
+
+        Product = self.env["product.product"].sudo()
+        code = self._reference_profile(piece)
+        existant = Product.search([("default_code", "=", code)], limit=1)
+        if existant:
+            return existant
+
+        champs = Product._fields
+        fournisseur = (getattr(piece, "code_supplier", "")
+                       or getattr(piece, "supplier", ""))
+        vals = {
+            "default_code": code,
+            "name": (getattr(piece, "description", "")
+                     or piece.code).strip(),
+            "purchase_ok": True,
+            "sale_ok": True,
+            "type": "consu",
+            "is_storable": True,
+            "route_ids": self._routes(),
+        }
+        unite = self._uom_profile(longueur_mm)
+        if unite:
+            vals["uom_id"] = unite.id
+        categorie = self.env.ref(CATEGORIE_PROFILE, raise_if_not_found=False)
+        if categorie:
+            vals["categ_id"] = categorie.id
+        else:
+            _logger.warning(
+                "Import pricer : categorie des profiles (%s) introuvable, "
+                "%s cree dans la categorie par defaut.", CATEGORIE_PROFILE, code)
+        for nom, valeur in (
+            ("x_studio_ref_int_logikal",
+             ref_logikal(fournisseur, getattr(piece, "base_code", ""))
+             or piece.code),
+            ("x_studio_color_logikal", getattr(piece, "color", "") or ""),
+            ("x_studio_longueur_m", (longueur_mm or 0.0) / 1000.0),
+            # « PCE » comme le connecteur l'ecrit pour un profile : l'unite
+            # LOGIKAL d'un profile n'est pas sa longueur de barre.
+            ("x_studio_unit_logikal", "PCE"),
+            ("x_studio_cration_auto", True),
+            ("fma_nature_logikal", "profile"),
+        ):
+            if nom in champs:
+                vals[nom] = valeur
+        partenaire = self._fournisseur_logikal(fournisseur)
+        if partenaire:
+            vals["seller_ids"] = [Command.create({"partner_id": partenaire.id})]
+        else:
+            _logger.warning(
+                "Import pricer : fournisseur LOGIKAL « %s » introuvable, "
+                "profile %s cree sans lui.", fournisseur, code)
+        produit = Product.create(vals)
+        _logger.info(
+            "Import pricer : profile %s cree (%s), barre de %.3f m, unite %s.",
+            code, produit.name, (longueur_mm or 0.0) / 1000.0,
+            produit.uom_id.display_name)
+        return produit
+
     def _fournisseur_article_libre(self):
         """Le fournisseur « NON DEF », ou rien si la base ne l'a pas.
 
@@ -1421,11 +1569,16 @@ class FmaPricerEngine(models.AbstractModel):
         besoin = {}
         refs = {}
         origines = {}
+        # UNE COUPE GARDEE PAR COUPLE, de quoi creer le profile s'il manque :
+        # designation, fournisseur et numero de base ne se reconstituent pas
+        # depuis la seule cle.
+        pieces = {}
         manques = []
         for cut in men.debit:
             cle = ((cut.code or "").strip(), (cut.color or "").strip())
             besoin[cle] = besoin.get(cle, 0.0) + cut.total_mm
             refs.setdefault(cle, getattr(cut, "ref_fichier", ""))
+            pieces.setdefault(cle, cut)
             # Code de base et fournisseur : de quoi reconstituer la reference
             # LOGIKAL telle que le connecteur l'a ecrite.
             origines.setdefault(cle, (
@@ -1442,6 +1595,18 @@ class FmaPricerEngine(models.AbstractModel):
                 code, couleur, _("profile du debit"),
                 ref_fichier=refs.get((code, couleur), ""),
                 base_code=base, supplier=fournisseur, code_supplier=frs_code)
+            if not produit and self.env.context.get("fma_creer_articles"):
+                # LE PROFILE SE CREE ICI, comme sqlite_connector le fait
+                # depuis trois ans pour ceux d'AllProfiles. S'en remettre a
+                # lui laissait le lot bloque sur une teinte que personne
+                # n'allait declarer -- et une teinte neuve bloquait toutes les
+                # affaires qui l'employaient.
+                produit = self._creer_profile(
+                    pieces.get((code, couleur)),
+                    (self.env.context.get("fma_longueurs_barres") or {}).get(
+                        (code, couleur)) or 0.0)
+                if produit:
+                    probleme = None
             if not produit:
                 if probleme and probleme not in manques:
                     manques.append(probleme)
@@ -2226,8 +2391,16 @@ class FmaPricerEngine(models.AbstractModel):
         lot.date_besoin_matiere = fields.Datetime.now()
         self._sync_lot_cuts(lot, lot_pivot, sale_lines)
         self._set_lot_debit_product(lot)
-        lot.import_issues = "\n".join("- %s" % i for i in issues) or False
-        if issues:
+        # UN MANQUE, UNE LIGNE. Les manques sont accumules menuiserie par
+        # menuiserie, et le meme profile introuvable revenait autant de fois
+        # qu'il y avait de menuiseries concernees -- 74 lignes pour 14 faits
+        # sur A26-03-01194/1, dont personne ne pouvait rien tirer.
+        distincts = []
+        for souci in issues:
+            if souci and souci not in distincts:
+                distincts.append(souci)
+        lot.import_issues = "\n".join("- %s" % i for i in distincts) or False
+        if distincts:
             lot.message_post(
                 body=_(
                     "Import incomplet :<br/><pre>%s</pre>", lot.import_issues
@@ -2386,6 +2559,9 @@ class FmaPricerEngine(models.AbstractModel):
             entry = by_key.setdefault(key, {
                 "qty": 0.0,
                 "length": bar.length_mm,
+                # LA BARRE ELLE-MEME, pour pouvoir creer le profile absent :
+                # sa designation et son fournisseur ne sont pas dans la cle.
+                "bar": bar,
                 # LA REFERENCE COMPLETE DU FICHIER, et le fournisseur que le
                 # code porte. Sans eux, une barre dont le fournisseur n'est
                 # pas de ceux que le connecteur prefixe — IDA, CHA — cherchait
@@ -2409,6 +2585,15 @@ class FmaPricerEngine(models.AbstractModel):
                 supplier=entry.get("supplier", ""),
                 code_supplier=entry.get("code_supplier", ""),
             )
+            if not product and self.env.context.get("fma_creer_articles"):
+                # Meme regle que pour la nomenclature de debit : on cree, aux
+                # conventions du connecteur. La longueur vient de la barre du
+                # plan de coupe, qui est precisement ce que l'on est en train
+                # de lire.
+                product = self._creer_profile(
+                    entry.get("bar"), entry.get("length") or 0.0)
+                if product:
+                    problem = None
             if not product:
                 missing[problem] = missing.get(problem, 0.0) + entry["qty"]
                 continue

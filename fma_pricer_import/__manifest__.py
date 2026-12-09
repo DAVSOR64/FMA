@@ -295,7 +295,36 @@
     # n'a pas bouge garde ses barres telles que le pricer les a posees —
     # chute du nesting comprise. Des que la nomenclature bouge, ce plan ne
     # vaut plus, et le quotient est la seule mesure dont on dispose.
-    "version": "19.0.1.63.8",
+    # 1.64.0 : L'IMPORT CREE LUI-MEME LES PROFILES QUI LUI MANQUENT, aux
+    # regles de sqlite_connector. Le partage des taches datait d'avant les
+    # lots : le connecteur creait les articles depuis AllArticles /
+    # AllProfiles, l'import n'avait qu'a les retrouver. Les lots ont ajoute
+    # deux chemins — la nomenclature de debit et le besoin matiere — qui
+    # exigent de resoudre CHAQUE profile par CHAQUE teinte, soit plusieurs
+    # dizaines de variantes par lot la ou il en fallait une par menuiserie.
+    # La matrice profile x teinte n'a jamais ete complete ; rien ne la lisait,
+    # donc rien ne le disait. Sur A26-03-01194/1 — teinte YANAT.370 et son
+    # bicolore avec C9016.370 — 14 couples manquaient, 55 barres n'etaient
+    # pas reprises, et le lot ne pouvait pas etre confirme.
+    #
+    # La creation existait deja dans le moteur (_creer_article, _creer_vitrage)
+    # mais n'etait branchee que sur les composants de la nomenclature. Elle
+    # l'est maintenant sur les deux chemins du lot. Un profile n'est pas de la
+    # quincaillerie : _creer_profile lui pose la categorie des profiles, son
+    # unite — la BARRE de sa longueur, lue dans le plan de coupe et comparee
+    # en nombres comme le fait le connecteur —, sa longueur en metres, sa
+    # nature et son fournisseur. Sans cela, un profile cree a la piece ne
+    # saurait plus convertir un besoin en metres en nombre de barres.
+    #
+    # LES DEUX SENS D'UN BICOLORE RESTENT DEUX ARTICLES. Le fichier de
+    # A26-03-01194/1 porte TFZ16590 dans les deux : 5 barres en
+    # YANAT.370/C9016.370 et 2 en C9016.370/YANAT.370 — meme dormant, pose
+    # dans l'autre sens. Les confondre par une normalisation de l'ordre de la
+    # paire ferait laquer deux barres a l'envers.
+    #
+    # Et un manque ne s'ecrit plus qu'une fois : il etait repete par
+    # menuiserie, 74 lignes pour 14 faits.
+    "version": "19.0.1.64.0",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """
