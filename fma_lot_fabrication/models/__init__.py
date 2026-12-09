@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 from . import fma_lot_fabrication
+from . import fma_lot_controle
 from . import fma_lot_fabrication_line
 from . import fma_lot_ordonnancement
 from . import fma_cycle

@@ -143,7 +143,16 @@
     # plus que le delai de securite d'Odoo. Celui-ci reste a 0 pour dater le
     # bon de livraison au jour de l'engagement ; la marge de l'atelier est
     # codee en dur dans le moteur des cycles.
-    "version": "19.0.1.117.4",
+    # 1.117.5 : CONTROLE DES QUANTITES. Cinq mesures sur la chaine d'un lot
+    # — barres LOGIKAL, besoin matiere, OF de debit, achats, nombre d'OF —,
+    # parce qu'un maillon qui glisse ne se voyait nulle part : un OF de debit
+    # sorti a 10 barres pour un besoin de 12 se decouvrait a la scie. Le
+    # controle parle a la generation des OF, dans un onglet et un bandeau du
+    # lot, et chaque matin a 7 h ; il ne bloque QU'A la confirmation d'un bon
+    # de commande, seul instant ou l'argent part, et l'acheteur peut passer
+    # outre en l'assumant par ecrit. Aucun champ renomme ni supprime : les
+    # exports Power BI ne bougent pas.
+    "version": "19.0.1.117.5",
     "category": "Manufacturing",
     "summary": "Mise en lot des menuiseries : commerce (devis) -> production (OF debit + OF assemblage)",
     "description": """
@@ -208,6 +217,7 @@ Voir README.md pour le detail du parametrage.
         "security/ir.model.access.csv",
         "security/fma_lot_security.xml",
         "data/ir_sequence.xml",
+        "data/ir_cron.xml",
         "data/product_data.xml",
         "views/fma_lot_fabrication_views.xml",
         "views/sale_order_views.xml",
