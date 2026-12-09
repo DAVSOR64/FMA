@@ -237,7 +237,14 @@
     # pour les articles restes suivis, auxquels Odoo en reclame un a la
     # cloture. Aucun changement de comportement ici : la boucle filtrait
     # deja sur le suivi de l'article.
-    "version": "19.0.1.120.6",
+    # 1.120.7 : LE BESOIN MATIERE NE SORT PLUS LE PAVE 2, « Quincaillerie
+    # par repere », a la demande du metier. Le pave 1 donne le besoin du lot
+    # et la page suivante la liste par article, qui est celle que le magasin
+    # suit. Le pave est garde EN COMMENTAIRE dans le gabarit, et non
+    # supprime : il reparaitra d'un seul geste si l'atelier le redemande.
+    # Le calcul qui ne servait qu'a lui est commente avec lui — inutile de
+    # parcourir les casiers pour personne.
+    "version": "19.0.1.120.7",
     "category": "Manufacturing",
     "summary": "Mise en lot des menuiseries : commerce (devis) -> production (OF debit + OF assemblage)",
     "description": """
