@@ -20,6 +20,8 @@ import logging
 
 from odoo import _, api, fields, models
 
+from .fma_lot_fabrication import uom_fname
+
 _logger = logging.getLogger(__name__)
 
 #: Les cinq controles, dans l'ordre du document de pilotage.
@@ -173,6 +175,11 @@ class FmaLotFabrication(models.Model):
         Il est cree avec ``bom_id = False`` : ses composants sont recopies du
         besoin matiere. Rien ne les resynchronise ensuite, et une barre
         ajoutee au besoin apres la generation n'entre jamais dans l'ordre.
+
+        A NE PAS CONFONDRE avec _verifier_debit_profiles, qui dit a la
+        generation si un ARTICLE manque a l'ordre ou s'y trouve en trop.
+        Celui-ci compare les QUANTITES, article par article : c'est l'ecart
+        qui s'est vu en decembre 2026, sur des articles tous presents.
         """
         self.ensure_one()
         debit = self.production_ids.filtered(
@@ -190,7 +197,7 @@ class FmaLotFabrication(models.Model):
                 lambda m: m.state != "cancel"):
             consomme[move.product_id] = consomme.get(
                 move.product_id, 0.0) + self._quantite_article(
-                    move.product_uom_qty, move.product_uom, move.product_id)
+                    move.product_uom_qty, move[uom_fname(move)], move.product_id)
 
         ecarts = []
         for article in sorted(set(attendu) | set(consomme),
@@ -226,13 +233,17 @@ class FmaLotFabrication(models.Model):
             return []
         mto = self.env.ref(
             "stock.route_warehouse0_mto", raise_if_not_found=False)
+        # TANT QUE L'OF EST AU BROUILLON, procure_method n'est pas arrete :
+        # le lire alors accuserait de « pris sur stock » tous les composants
+        # d'un ordre qui n'a pas encore ete confirme.
+        arrete = debit.state != "draft"
 
         ecarts = []
         for move in debit.move_raw_ids.filtered(
                 lambda m: m.state != "cancel"):
             article = move.product_id
             besoin = self._quantite_article(
-                move.product_uom_qty, move.product_uom, article)
+                move.product_uom_qty, move[uom_fname(move)], article)
             if besoin <= 0:
                 continue
             if mto and mto not in article.route_ids:
@@ -244,6 +255,22 @@ class FmaLotFabrication(models.Model):
                     article=article.display_name, besoin=besoin,
                     stock=self._stock_libre(article))))
                 continue
+            # LA ROUTE EST LA, MAIS L'ORDRE PREND SUR STOCK : c'est
+            # l'emplacement source qui n'a pas de regle MTO. Meme
+            # consequence — aucun achat ne partira — mais une autre cause,
+            # et un autre endroit a corriger. Mesure a l'identique de
+            # _verifier_appro_debit, qui le dit une fois a la generation.
+            if (arrete
+                    and move.procure_method != "make_to_order"
+                    and move.state not in ("done", "cancel")):
+                ecarts.append(("achats", _(
+                    "%(article)s : en MTO mais approvisionné sur stock — "
+                    "l'emplacement source de l'OF de débit n'a pas de règle "
+                    "MTO. Les %(besoin).2f barre(s) seront prises sur le "
+                    "stock (disponible : %(stock).2f).",
+                    article=article.display_name, besoin=besoin,
+                    stock=self._stock_libre(article))))
+                continue
             lignes = Ligne.search([
                 ("lot_fabrication_id", "=", self.id),
                 ("product_id", "=", article.id),
@@ -252,7 +279,7 @@ class FmaLotFabrication(models.Model):
             achete = sum(
                 self._quantite_article(
                     ligne.product_qty,
-                    ligne[self._champ_uom(Ligne)],
+                    ligne[uom_fname(Ligne)],
                     article)
                 for ligne in lignes)
             if achete + TOLERANCE_COUVERTURE_M >= besoin:
@@ -282,6 +309,12 @@ class FmaLotFabrication(models.Model):
         Production = self.env["mrp.production"]
         vivants = self.production_ids.filtered(
             lambda p: p.state != "cancel")
+        if not vivants:
+            # RIEN DE GENERE, RIEN A DIRE. Reprocher a un lot au brouillon de
+            # n'avoir aucun ordre reviendrait a lui reprocher de n'etre pas
+            # encore lance : le bandeau serait allume sur tous les lots a
+            # venir, et plus personne ne le regarderait.
+            return []
         debits = vivants.filtered(lambda p: p.lot_production_type == "debit")
         assemblages = vivants.filtered(
             lambda p: p.lot_production_type == "assemblage")
@@ -347,12 +380,6 @@ class FmaLotFabrication(models.Model):
     # ------------------------------------------------------------------
     # Outils
     # ------------------------------------------------------------------
-    @api.model
-    def _champ_uom(self, model):
-        """Le nom du champ d'unite, qu'Odoo a renomme selon les modeles."""
-        return ("product_uom_id" if "product_uom_id" in model._fields
-                else "product_uom")
-
     @api.model
     def _quantite_article(self, quantite, unite, article):
         """Ramene une quantite a l'unite de l'article.

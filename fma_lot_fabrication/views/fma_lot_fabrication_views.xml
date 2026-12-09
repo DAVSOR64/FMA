@@ -113,6 +113,19 @@
                     <widget name="web_ribbon" title="Annule" bg_color="text-bg-danger"
                             invisible="state != 'cancel'"/>
 
+                    <!-- LE CONTROLE PARLE EN HAUT DE L'ECRAN, pas au fond
+                         d'un onglet : un ecart entre les barres, l'OF de
+                         debit et les achats coute une barre manquante a la
+                         scie, et personne ne va le chercher. Le detail est
+                         dans l'onglet « Controle quantites ». -->
+                    <div class="alert alert-warning" role="alert"
+                         invisible="not controle_quantites">
+                        <strong>Écart de quantités dans ce lot.</strong>
+                        Les barres, l'OF de débit et les achats ne concordent
+                        pas — le détail est dans l'onglet
+                        « Contrôle quantités ».
+                    </div>
+
                     <!-- Le titre porte la DESIGNATION — « A26-00-00002 - Lot
                          3 » — et non le numero de sequence. C'est elle que le
                          fil d'ariane affiche deja, et c'est ainsi que l'atelier
@@ -227,6 +240,23 @@
                             </p>
                             <field name="fma_cycle_apercu" widget="text" readonly="1"
                                    nolabel="1"/>
+                        </page>
+                        <page string="Contrôle quantités" name="controle">
+                            <p class="text-muted">
+                                Les écarts entre les barres de LOGIKAL, le besoin
+                                matière, l'OF de débit et les achats. Vide quand
+                                la chaîne est cohérente. Relu à chaque ouverture :
+                                un écart réparé disparaît de lui-même.
+                            </p>
+                            <field name="controle_quantites" widget="text"
+                                   readonly="1" nolabel="1"
+                                   invisible="not controle_quantites"/>
+                            <div class="text-success"
+                                 invisible="controle_quantites">
+                                <i class="fa fa-check"/> Aucun écart : les barres
+                                couvrent le débit, l'OF de débit consomme le besoin
+                                matière, et les achats suivent.
+                            </div>
                         </page>
                         <page string="Notes" name="notes">
                             <field name="note" placeholder="Notes internes sur le lot..."/>
