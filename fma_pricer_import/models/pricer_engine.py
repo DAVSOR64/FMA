@@ -2263,6 +2263,20 @@ class FmaPricerEngine(models.AbstractModel):
         # pendant _sync_sale_lines, bien avant cette boucle : la date est
         # posterieure a tout ce que l'import ecrit.
         lot.date_besoin_matiere = fields.Datetime.now()
+        # LE REPERE DES NOMENCLATURES DE DEBIT, pris maintenant. Les
+        # nomenclatures « -DEB » sont ecrites pendant _sync_sale_lines, donc
+        # bien avant cette ligne, et les lignes du lot portent deja leur
+        # ensemble debite depuis _sync_lot_lines : les deux sont a jour, on
+        # peut les mesurer.
+        #
+        # C'est ce repere, et non les metres de LOGIKAL, que l'ajustement
+        # comparera plus tard aux nomenclatures. Les deux mesures ne tombent
+        # jamais exactement juste l'une sur l'autre -- l'arrondi des
+        # nomenclatures suffisait a passer pour une modification, et tout le
+        # besoin matiere etait recalcule : 12 barres devenues 10 sur
+        # A26-03-01194/1. Compare a lui-meme, l'ecart d'un lot auquel
+        # personne n'a touche est exactement zero.
+        lot._figer_repere_nomenclatures()
         self._sync_lot_cuts(lot, lot_pivot, sale_lines)
         self._set_lot_debit_product(lot)
         # UN MANQUE, UNE LIGNE. Les manques sont accumules menuiserie par
@@ -2493,6 +2507,14 @@ class FmaPricerEngine(models.AbstractModel):
                 "product_qty": acc["qty"],
                 "bar_length": acc["length"],
                 "debit_length": acc["need"],
+                # LA BASE, ECRITE ICI ET NULLE PART AILLEURS. Le besoin
+                # matiere ne bougera plus que de l'ECART des nomenclatures de
+                # debit par rapport a leur etat d'aujourd'hui, et il repartira
+                # toujours de ces deux valeurs -- jamais de la quantite
+                # courante. C'est ce qui rend l'ajustement rejouable a
+                # l'identique. cf. docs/pilotage/regle-barres-lot.md
+                "pricer_qty": acc["qty"],
+                "pricer_debit_length": acc["need"],
                 "note": _("Barres optimisees par le pricer pour ce lot"),
             }
             for product, acc in by_product.items()
