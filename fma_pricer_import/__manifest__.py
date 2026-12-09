@@ -349,7 +349,50 @@
     # avant (il ne le fait que pour les articles qui en reclament). Les deux
     # etiquettes sortent dans les deux cas : elles ne dependent plus des
     # numeros.
-    "version": "19.0.1.65.0",
+    # 1.65.1 : les barres partent du plan de coupe LOGIKAL et ne bougent
+    # que de l'ecart des nomenclatures de debit par rapport a leur etat a
+    # l'import. Fin du recalcul complet, qui confondait l'arrondi des
+    # nomenclatures avec une modification (A26-03-01194/1 : 12 → 10 barres).
+    #
+    # CE QUI SE PASSAIT. Depuis le 07/12, « Generer les OF » recalculait les
+    # barres de tout le lot a partir des nomenclatures -DEB, des un
+    # centimetre d'ecart avec les metres de LOGIKAL. Deux mesures qui ne
+    # tombent jamais exactement juste : l'arrondi des nomenclatures suffisait
+    # a franchir ce seuil, meme sur un lot auquel personne n'avait touche.
+    # Depuis le 08/12, le recalcul se faisait au quotient — metres divises
+    # par longueur de barre —, qui ignore le groupement des coupes du plan de
+    # coupe : 12 barres de TGY1202 sont devenues 10, et 6 de TGY1208 sont
+    # devenues 5. Avant le 08/12, le meme recalcul ajoutait au contraire des
+    # barres en trop.
+    #
+    # LE DEFAUT DE FOND : on comparait la nomenclature a LOGIKAL. Il faut la
+    # comparer A ELLE-MEME, avant et apres la modification. D'ou trois champs
+    # figes sur la ligne de besoin matiere : pricer_qty et
+    # pricer_debit_length (le plan de coupe, ecrits a l'import et jamais
+    # reecrits) et bom_debit_length_import (le repere, les metres que les
+    # nomenclatures demandaient juste apres l'import). L'ecart d'un lot
+    # intact est alors exactement zero — pas d'arrondi, pas de date, pas de
+    # seuil a regler.
+    #
+    # LA REGLE : barres = LOGIKAL, plus l'arrondi SUPERIEUR de l'ecart a la
+    # hausse, moins les barres ENTIERES liberees a la baisse, sans jamais
+    # descendre sous ce que les metres restants exigent. Un profile retire
+    # des nomenclatures sort ; un profile ajoute est compte au quotient,
+    # faute de plan de coupe. Le calcul repart toujours de la base LOGIKAL :
+    # le relancer dix fois donne le meme resultat.
+    #
+    # CE QU'ON ACCEPTE EN ECHANGE (decision du 09/12/2026) : un ajout de
+    # metres peut couter une barre de plus que ce que LOGIKAL aurait trouve
+    # en refaisant son plan de coupe — A24-01-00211/1, 15,30 m en 4 barres
+    # quand LOGIKAL en donne 3. Pour un plan exact, on corrige dans LOGIKAL
+    # et on redepose le fichier.
+    #
+    # Et le bouton « Reprendre les nomenclatures de debit » devient
+    # « Comparer aux nomenclatures de debit » : il poste le tableau de ce que
+    # la generation fera — barres LOGIKAL, ecart, barres apres ajustement —
+    # et n'ecrit plus rien. L'ajustement, lui, tourne a « Generer les OF ».
+    # cf. docs/pilotage/regle-barres-lot.md
+    "version": "19.0.1.65.1",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """

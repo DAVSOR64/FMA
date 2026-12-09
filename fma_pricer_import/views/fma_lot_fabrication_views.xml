@@ -26,25 +26,28 @@
                     bouton restait cache sur les lots qui en avaient le plus
                     besoin.
 
-                    Il est donc offert des que la reprise a un sens : lot
-                    vivant, pas encore d'OF de debit. En avant quand il y a
-                    quelque chose a reprendre, en retrait sinon.
+                    IL NE REPREND PLUS, IL COMPARE. L'ajustement tourne de
+                    lui-meme a « Generer les OF » : ce qui manquait n'etait
+                    pas un second chemin pour ecrire, mais un moyen de voir
+                    avant. Le bouton poste le tableau de ce que la generation
+                    fera — barres LOGIKAL, ecart de la nomenclature, barres
+                    apres ajustement — et n'ecrit rien. Il est donc offert
+                    sans confirmation, et des que l'ajustement a un sens :
+                    lot vivant, pas encore d'OF de debit.
                 -->
                 <field name="of_debit_actif" invisible="1"/>
-                <button name="action_reprendre_nomenclatures_debit"
+                <button name="action_comparer_nomenclatures_debit"
                         type="object" class="btn-primary"
-                        string="Reprendre les nomenclatures de débit"
+                        string="Comparer aux nomenclatures de débit"
                         groups="mrp.group_mrp_user"
                         invisible="not debit_bom_modifiee or of_debit_actif or state in ('done', 'cancel')"
-                        confirm="Le besoin matière du lot va être recalculé depuis les nomenclatures de débit. Continuer ?"
-                        help="Reporte les nomenclatures des ensembles débités dans l'onglet Besoin matière, que l'OF de débit consomme réellement."/>
-                <button name="action_reprendre_nomenclatures_debit"
+                        help="Poste dans le fil du lot ce que la génération des OF ferait du besoin matière : barres LOGIKAL, écart de la nomenclature depuis l'import, barres après ajustement. N'écrit rien."/>
+                <button name="action_comparer_nomenclatures_debit"
                         type="object"
-                        string="Reprendre les nomenclatures de débit"
+                        string="Comparer aux nomenclatures de débit"
                         groups="mrp.group_mrp_user"
                         invisible="debit_bom_modifiee or of_debit_actif or state in ('done', 'cancel')"
-                        confirm="Le besoin matière du lot va être recalculé depuis les nomenclatures de débit. Continuer ?"
-                        help="Aucune modification n'est détectée, mais la détection repose sur une date qui a pu être repoussée. En cas de doute, reprenez : l'opération est sans effet si rien n'a changé."/>
+                        help="Aucune modification n'est détectée, mais la détection repose sur une date qui a pu être repoussée. En cas de doute, comparez : l'opération n'écrit rien."/>
                 <button name="action_ignore_import_issues" type="object"
                         string="Ignorer les manques"
                         invisible="not import_incomplete or state != 'draft'"
@@ -75,16 +78,15 @@
                 <field name="debit_bom_modifiee" invisible="1"/>
                 <div class="alert alert-warning" role="alert"
                      invisible="not debit_bom_modifiee or production_debit_id">
-                    <b>Nomenclatures de débit modifiées après l'import :</b>
-                    elles seront reprises dans le besoin matière à la
-                    génération des OF.
+                    <b>Nomenclature de débit modifiée après l'import :</b>
+                    les barres seront ajustées de l'écart à la génération des
+                    OF.
                     <field name="debit_bom_modifiee_detail" readonly="1"
                            nolabel="1"/>
-                    <button name="action_reprendre_nomenclatures_debit"
+                    <button name="action_comparer_nomenclatures_debit"
                             type="object" class="btn-primary"
-                            string="Reprendre les nomenclatures de débit"
-                            groups="mrp.group_mrp_user"
-                            confirm="Le besoin matière du lot va être recalculé depuis les nomenclatures de débit. Continuer ?"/>
+                            string="Comparer aux nomenclatures de débit"
+                            groups="mrp.group_mrp_user"/>
                 </div>
             </xpath>
 
@@ -137,9 +139,17 @@
 
             <xpath expr="//field[@name='material_line_ids']/list/field[@name='product_qty']"
                    position="after">
+                <!-- LA BASE A COTE DE LA QUANTITE, et le repere a cote des
+                     metres : c'est ce qui rend l'ajustement lisible sans
+                     ouvrir le fil du lot. Une quantite differente des barres
+                     LOGIKAL sans ecart de nomenclature est une modification
+                     a la main — le controle des quantites le signale. -->
+                <field name="pricer_qty" readonly="1" optional="show"/>
                 <field name="bar_length" optional="show"/>
                 <field name="purchased_length" optional="show"/>
                 <field name="debit_length" optional="show"/>
+                <field name="bom_debit_length_import" readonly="1"
+                       optional="show"/>
                 <field name="loss_length" optional="hide"/>
                 <field name="loss_rate" optional="show"/>
             </xpath>

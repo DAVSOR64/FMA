@@ -231,14 +231,18 @@ class FmaLotFabrication(models.Model):
             ) or False
 
     # ------------------------------------------------------------------
-    # Reprendre les nomenclatures de debit dans le besoin matiere
+    # Ajuster le besoin matiere de l'ecart des nomenclatures de debit
     # ------------------------------------------------------------------
-    #: En deca, l'ecart ne vaut pas qu'on touche a une ligne : un centimetre
-    #: par article sur des barres de six metres, c'est du bruit de
-    #: conversion. Le seuil compte depuis que la reprise est AUTOMATIQUE a la
-    #: generation des OF : sous ce bruit, un lot dont rien n'a change ne doit
-    #: ni voir ses lignes reecrites, ni recevoir un message dans son fil.
-    TOLERANCE_METRE = 0.01
+    #: PLUS DE SEUIL A REGLER, ou presque. On comparait les metres des
+    #: nomenclatures aux metres de LOGIKAL : deux mesures qui ne tombent
+    #: jamais exactement juste, d'ou un seuil d'un centimetre par article
+    #: pour absorber l'arrondi -- franchi par le seul arrondi des
+    #: nomenclatures, ce qui faisait passer un lot intact pour un lot
+    #: modifie. La nomenclature est desormais comparee A ELLE-MEME, dans
+    #: l'etat ou l'import l'a trouvee : l'ecart d'un lot auquel personne n'a
+    #: touche est exactement zero. Il ne reste a absorber que le bruit du
+    #: flottant, d'ou le millimetre.
+    SEUIL_ECART_METRE = 0.001
 
     of_debit_actif = fields.Boolean(
         string="OF de débit actif",
@@ -257,51 +261,95 @@ class FmaLotFabrication(models.Model):
         for lot in self:
             lot.of_debit_actif = bool(lot._of_debit_actif())
 
-    def action_reprendre_nomenclatures_debit(self):
-        """Reporte les nomenclatures de debit dans le besoin matiere du lot.
+    def action_comparer_nomenclatures_debit(self):
+        """Montre ce que la generation ferait du besoin matiere. N'ECRIT RIEN.
 
-        CE QUE CE BOUTON REPARE. L'OF de debit ne lit pas les nomenclatures
-        « -DEB » : il consomme les barres du besoin matiere, ecrit a l'import
-        depuis le plan de coupe. Corriger une nomenclature apres coup ne
-        change donc rien — ni a l'OF, ni aux achats qui en naissent. Ce
-        bouton fait le report, et il est le seul endroit ou les deux se
-        rencontrent.
+        CE BOUTON A CHANGE DE METIER le 09/12/2026. Il reprenait les
+        nomenclatures — il ecrivait —, a une epoque ou la reprise ne tournait
+        pas d'elle-meme. Elle tourne desormais a chaque « Generer les OF », et
+        ce qui manquait au metier n'etait plus un second bouton pour ecrire,
+        mais un moyen de VOIR avant : combien de barres LOGIKAL a donnees,
+        combien de metres la nomenclature a bouge, et ce que ca fera.
 
-        ON RAISONNE EN METRES, ON ECRIT EN BARRES. Le besoin de la
-        nomenclature se mesure en metres ; le besoin matiere se commande en
-        barres. L'ecart est donc converti par la longueur de barre de la
-        ligne — celle que le pricer a optimisee —, a defaut par celle de la
-        fiche article.
-
-        ON N'ENLEVE QUE DES BARRES ENTIERES LIBEREES. Un ecart negatif de
-        trois metres sur une barre de six n'en libere aucune : le plan de
-        coupe du pricer reste valable, et retirer la barre laisserait la
-        scie sans matiere. D'ou l'arrondi au-dessus pour ce qu'on ajoute, et
-        en dessous pour ce qu'on retire.
+        Le calcul est celui de la generation, au mot pres — meme methode. Ce
+        que ce tableau annonce est donc exactement ce qui se passera.
         """
         self.ensure_one()
         if self.state in ("done", "cancel"):
             raise UserError(_(
-                "Le lot %s est terminé ou annulé : son besoin matière ne se "
-                "reprend plus.", self.display_name))
+                "Le lot %s est terminé ou annulé : son besoin matière ne "
+                "bouge plus.", self.display_name))
         debit = self._of_debit_actif()
         if debit:
             raise UserError(_(
-                "L'OF de débit %s existe déjà : annulez les OF du lot pour "
-                "reprendre le besoin matière.", debit.display_name))
-        self._reprendre_nomenclatures_debit()
+                "L'OF de débit %s existe déjà : ses composants sont figés, "
+                "le besoin matière ne sera plus ajusté.", debit.display_name))
+
+        besoin, refus = self._besoin_des_nomenclatures_debit()
+        plan, refus_plan = self._plan_ajustement_barres(
+            besoin, mesurable=not refus)
+        self._rendre_compte_comparaison(plan, refus + refus_plan)
         return True
 
-    def _reprendre_nomenclatures_debit(self):
-        """Le report lui-meme, SANS jamais lever. Rend (rapport, refus).
+    def action_reprendre_nomenclatures_debit(self):
+        """Ancien nom du bouton, garde pour les references deja en base.
 
-        Separe du bouton pour que « Generer les OF » puisse l'appeler : un
-        geste qui prepare la production ne doit pas echouer sur une
-        nomenclature illisible, il doit faire ce qu'il peut et le dire.
+        Il COMPARE desormais, il n'ecrit plus : c'est « Generer les OF » qui
+        ajuste. Un bouton qui ecrivait sous ce nom-la n'a plus de raison
+        d'etre, et en garder un ferait deux chemins d'ecriture pour une seule
+        regle.
+        """
+        return self.action_comparer_nomenclatures_debit()
+
+    def _rendre_compte_comparaison(self, plan, refus):
+        """Poste le tableau de ce qui va changer, ou dit que rien ne bouge."""
+        self.ensure_one()
+        corps = []
+        if plan:
+            lignes = []
+            for etape in plan:
+                lignes.append(
+                    "<tr>"
+                    "<td>%(article)s</td>"
+                    "<td class='text-end'>%(base)s</td>"
+                    "<td class='text-end'>%(ecart)+.3f</td>"
+                    "<td class='text-end'><b>%(apres)s</b></td>"
+                    "</tr>" % {
+                        "article": etape["product"].display_name or "",
+                        "base": etape["base"],
+                        "ecart": etape["ecart"],
+                        "apres": (_("ligne retirée")
+                                  if etape["geste"] in ("retire", "solde")
+                                  else etape["barres_apres"]),
+                    })
+            corps.append(_(
+                "<b>Comparaison aux nomenclatures de débit</b> — %(nb)s "
+                "article(s) seront ajustés à la génération des OF :"
+                "<table class='table table-sm'><thead><tr>"
+                "<th>Article</th><th class='text-end'>Barres LOGIKAL</th>"
+                "<th class='text-end'>Écart nomenclature (m)</th>"
+                "<th class='text-end'>Barres après ajustement</th>"
+                "</tr></thead><tbody>%(lignes)s</tbody></table>",
+                nb=len(plan), lignes="".join(lignes)))
+        else:
+            corps.append(_(
+                "<b>Comparaison aux nomenclatures de débit</b> : aucune "
+                "nomenclature n'a bougé depuis l'import, le besoin matière "
+                "ne sera pas touché."))
+        if refus:
+            corps.append(_(
+                "<br/><b>Non mesuré</b> :<br/>%s", "<br/>".join(refus)))
+        self.message_post(body="".join(corps))
+
+    def _reprendre_nomenclatures_debit(self):
+        """L'ajustement lui-meme, SANS jamais lever. Rend (rapport, refus).
+
+        Appele par « Generer les OF », et par lui seul : un geste qui prepare
+        la production ne doit pas echouer sur une nomenclature illisible, il
+        doit faire ce qu'il peut et le dire.
 
         Les gardes — lot vivant, pas d'OF de debit actif — restent chez
-        l'appelant : le bouton les signale a l'utilisateur, la generation
-        se contente de passer son tour.
+        l'appelant : la generation se contente de passer son tour.
         """
         self.ensure_one()
         besoin, refus = self._besoin_des_nomenclatures_debit()
@@ -310,12 +358,46 @@ class FmaLotFabrication(models.Model):
         refus = refus + refus_barres
 
         self.date_besoin_matiere = fields.Datetime.now()
-        # LE SILENCE QUAND RIEN NE BOUGE. La reprise tourne desormais a
-        # chaque generation d'OF : poster un message « rien a changer » a
-        # chaque fois noierait le fil du lot, et on cesserait de le lire.
+        # LE SILENCE QUAND RIEN NE BOUGE. L'ajustement tourne a chaque
+        # generation d'OF : poster un message « rien a changer » a chaque
+        # fois noierait le fil du lot, et on cesserait de le lire. Et il ne
+        # bouge RIEN sur un lot dont aucune nomenclature n'a ete touchee --
+        # l'ecart y est exactement zero, et non « sous le seuil ».
         if rapport or refus:
             self._rendre_compte_reprise(rapport, refus)
         return rapport, refus
+
+    def _figer_repere_nomenclatures(self):
+        """Fige le REPERE : ce que les nomenclatures de debit demandent, ici
+        et maintenant.
+
+        Appele par l'import, juste apres l'ecriture du besoin matiere. Tant
+        que personne ne touche a une nomenclature, l'ecart mesure plus tard
+        est exactement zero -- pas d'arrondi a absorber, pas de date a
+        comparer, pas de seuil a regler. C'est tout l'interet de comparer la
+        nomenclature a elle-meme plutot qu'au plan de coupe de LOGIKAL.
+
+        UNE NOMENCLATURE ILLISIBLE N'EMPECHE PAS DE FIGER. On ecrit les
+        metres qu'on a su lire et on NOMME les autres dans le fil : le
+        repere d'un profile qu'on n'a pas su mesurer restera a zero, et le
+        premier ajustement le signalera comme un ajout. Mieux vaut cela
+        qu'un import qui tombe.
+
+        Zero pour une ligne dont le profile n'est dans aucune nomenclature :
+        c'est la verite de la mesure, et c'est aussi ce qui fait qu'un
+        profile absent des nomenclatures sera traite comme un retrait.
+        """
+        for lot in self:
+            besoin, refus = lot._besoin_des_nomenclatures_debit()
+            # sudo : donnee derivee du fichier, que le commercial qui importe
+            # n'a pas le droit d'ecrire (cf. _sync_lot_materials).
+            for ligne in lot.material_line_ids.sudo():
+                ligne.bom_debit_length_import = besoin.get(
+                    ligne.product_id, 0.0)
+            if refus:
+                lot.message_post(body=_(
+                    "<b>Repère des nomenclatures de débit</b> — tout n'a pas "
+                    "pu être mesuré :<br/>%s", "<br/>".join(refus)))
 
     def _nomenclature_debit_lisible(self, article):
         """L'ensemble debite a-t-il une nomenclature qui DIT quelque chose ?
@@ -384,85 +466,168 @@ class FmaLotFabrication(models.Model):
         return besoin, refus
 
     @api.model
-    def _barres_pour(self, metres, longueur):
+    def _barres_au_quotient(self, metres, longueur):
         """Combien de barres de ``longueur`` pour couvrir ``metres``.
 
         Au-dessus, et en entier : une demi-barre ne se commande pas. Le
         1e-6 evite qu'un quotient exactement rond — 19,50 m en barres de
         6,50 — ne monte d'une barre sur un bruit de flottant. Meme motif
         que la scission des achats partages (_scinder_une_ligne_achat).
+
+        CE N'EST PLUS LA MESURE PRINCIPALE. Le nombre de barres d'un lot
+        vient du plan de coupe de LOGIKAL, qui sait grouper les coupes ; le
+        quotient ignore ce groupement et demande donc parfois une barre de
+        plus. Il ne sert qu'a deux endroits : convertir l'ECART d'une
+        nomenclature en barres, et compter un profile que LOGIKAL n'a jamais
+        vu. cf. docs/pilotage/regle-barres-lot.md
         """
         if longueur <= 0:
             return 0.0
         return float(math.ceil(metres / longueur - 1e-6))
 
-    def _appliquer_besoin_nomenclatures(self, besoin, mesurable=True):
-        """Ecrit l'ecart dans le besoin matiere. Rend (rapport, refus).
+    @api.model
+    def _barres_liberees(self, metres, longueur):
+        """Combien de barres ENTIERES ``metres`` rendus liberent.
 
-        ``mesurable`` dit si TOUTES les nomenclatures du lot ont pu etre
-        lues. Quand l'une resiste, on ne retire rien : voir plus bas.
+        En dessous : trois metres rendus sur une barre de six n'en liberent
+        aucune, la scie a toujours besoin de cette barre-la.
+        """
+        if longueur <= 0:
+            return 0.0
+        return float(math.floor(metres / longueur + 1e-6))
+
+    def _plan_ajustement_barres(self, besoin, mesurable=True):
+        """Ce que l'ajustement ferait du besoin matiere. Rend (plan, refus).
+
+        N'ECRIT RIEN : le bouton « Comparer aux nomenclatures de débit »
+        montre ce plan, « Generer les OF » l'applique. Un seul calcul pour
+        les deux, donc ce que le metier lit est exactement ce qui se fera.
+
+        LA REGLE, EN QUATRE LIGNES (cf. docs/pilotage/regle-barres-lot.md) :
+
+        * la BASE est le plan de coupe de LOGIKAL — ``pricer_qty`` —, et le
+          calcul en repart toujours. Il ne lit jamais la quantite courante :
+          c'est ce qui le rend rejouable a l'identique ;
+        * l'AJUSTEMENT ne porte que sur l'ECART de la nomenclature par
+          rapport a elle-meme, telle que l'import l'a trouvee
+          (``bom_debit_length_import``). Zero quand personne n'y a touche ;
+        * a la hausse, l'ecart est converti en barres AU-DESSUS : deux
+          metres de plus sur une barre de six en coutent une ;
+        * a la baisse, on ne rend que des barres ENTIERES liberees, sans
+          jamais descendre sous ce que les metres restants exigent.
+
+        CE QU'ON REMPLACE. On comparait les metres des nomenclatures aux
+        metres de LOGIKAL, et on recalculait TOUTES les barres au quotient.
+        Deux mesures qui ne tombent jamais exactement juste, et un plan de
+        coupe qui sait grouper les coupes la ou le quotient l'ignore : sur
+        A26-03-01194/1, l'arrondi des nomenclatures a suffi pour que
+        12 barres de TGY1202 deviennent 10, et 6 de TGY1208 deviennent 5.
+        Personne n'avait touche a ces nomenclatures.
+
+        CE QU'ON ACCEPTE EN ECHANGE (decision du 09/12/2026) : un ajout de
+        metres peut couter une barre de plus que ce que LOGIKAL aurait
+        trouve en refaisant son plan de coupe. 13 m dans 3 barres de 6,50 m
+        puis 2,30 m de plus : on en compte 4, LOGIKAL en donnerait 3. Pour
+        un plan exact, on corrige dans LOGIKAL et on redepose le fichier.
         """
         self.ensure_one()
-        Ligne = self.env["fma.lot.material.line"]
         par_article = {l.product_id: l for l in self.material_line_ids}
-        rapport, refus = [], []
+        plan, refus = [], []
 
         for profile, metres in sorted(
                 besoin.items(), key=lambda c: c[0].display_name or ""):
             ligne = par_article.get(profile)
-            importe = ligne.debit_length if ligne else 0.0
-            ecart = metres - importe
-            if abs(ecart) < self.TOLERANCE_METRE:
-                continue
-
             longueur = (ligne.bar_length if ligne else 0.0) or (
                 profile.x_studio_longueur_m
                 if "x_studio_longueur_m" in profile._fields else 0.0) or 0.0
-            if not longueur:
-                refus.append(_(
-                    "%(article)s : longueur de barre inconnue, ni sur la "
-                    "ligne de besoin ni sur la fiche article. Rien n'a été "
-                    "modifié.", article=profile.display_name))
+
+            if ligne:
+                ecart = metres - ligne.bom_debit_length_import
+                if abs(ecart) < self.SEUIL_ECART_METRE:
+                    continue
+                if not longueur:
+                    refus.append(_(
+                        "%(article)s : longueur de barre inconnue, ni sur la "
+                        "ligne de besoin ni sur la fiche article. Rien n'a "
+                        "été modifié.", article=profile.display_name))
+                    continue
+                # LA BASE EST CELLE DE LOGIKAL. Le repli sur la quantite
+                # courante ne sert qu'a deux cas : les lots anterieurs au
+                # 09/12/2026, dont pricer_qty n'a jamais ete ecrit, et les
+                # lignes qu'un ajustement precedent a creees, pour
+                # lesquelles LOGIKAL n'a jamais rien dit.
+                base = ligne.pricer_qty or ligne.product_qty
+                metres_apres = ligne.pricer_debit_length + ecart
+                if ecart > 0:
+                    barres = base + self._barres_au_quotient(ecart, longueur)
+                else:
+                    barres = max(
+                        base - self._barres_liberees(-ecart, longueur),
+                        # LE MINIMUM PHYSIQUE : ce qu'il reste a couper doit
+                        # tenir dans ce qu'on garde. Une nomenclature qui
+                        # fond de moitie libere des barres entieres, mais
+                        # pas au point de laisser la scie a sec.
+                        self._barres_au_quotient(metres_apres, longueur),
+                        0.0)
+                # LE BESOIN TOMBE A ZERO : LA LIGNE SORT, elle ne s'ecrit
+                # pas a zero. Une quantite nulle est refusee par la
+                # contrainte du besoin matiere (product_qty > 0), et la
+                # generation des OF tomberait avec elle. Le cas existe sur un
+                # lot dont le repere etait plus gros que le plan de coupe —
+                # une nomenclature qui comptait plus de metres que LOGIKAL —
+                # et dont la nomenclature fond ensuite.
+                if barres <= 0 or metres_apres <= 0:
+                    plan.append({
+                        "product": profile,
+                        "ligne": ligne,
+                        "geste": "solde",
+                        "base": base,
+                        "ecart": ecart,
+                        "barres_avant": ligne.product_qty,
+                        "barres_apres": 0.0,
+                        "metres_avant": ligne.debit_length,
+                        "metres_apres": 0.0,
+                    })
+                    continue
+                plan.append({
+                    "product": profile,
+                    "ligne": ligne,
+                    "geste": "ajuste",
+                    "base": base,
+                    "ecart": ecart,
+                    "barres_avant": ligne.product_qty,
+                    "barres_apres": barres,
+                    "metres_avant": ligne.debit_length,
+                    "metres_apres": metres_apres,
+                })
                 continue
 
-            # LE NOMBRE DE BARRES SE RECALCULE SUR LE TOTAL, jamais par
-            # increment. On ajoutait a ce qu'on avait les barres qu'il
-            # fallait pour l'ECART seul, sans regarder ce qui restait de
-            # libre dans la derniere barre deja comptee : 13 m tiennent dans
-            # 3 barres de 6,50 m — 19,50 m de capacite —, et les 2,30 m de
-            # plus en reclamaient une quatrieme alors que la troisieme etait
-            # a peine entamee. Sur A24-01-00211/1, 15,30 m ressortaient en
-            # 4 barres quand LOGIKAL en annonce 3. Le meme travers jouait a
-            # la baisse, par barres entieres liberees.
+            # UN PROFILE QUE LOGIKAL N'A JAMAIS VU. Pas de base, pas de plan
+            # de coupe : le quotient est la seule mesure dont on dispose.
             #
-            # LE PLAN DE COUPE DU PRICER N'EST PAS PERDU POUR AUTANT. Il
-            # peut demander plus que le quotient — la chute que le nesting
-            # laisse —, et c'est pourquoi on ne touche la ligne QUE lorsque
-            # l'ecart depasse la tolerance : un lot dont la nomenclature n'a
-            # pas bouge garde ses barres telles que le pricer les a posees.
-            # Des qu'elle bouge, en revanche, ce plan ne vaut plus, et le
-            # quotient est la seule mesure dont on dispose.
-            barres = self._barres_pour(metres, longueur)
-            if not ligne:
-                avant = 0.0
-                ligne = Ligne.create({
-                    "lot_id": self.id,
-                    "product_id": profile.id,
-                    "product_qty": barres,
-                    "product_uom_id": profile.uom_id.id,
-                    "bar_length": longueur,
-                    "note": "Ajouté depuis la nomenclature de débit",
-                })
-            else:
-                avant = ligne.product_qty
-                ligne.product_qty = barres
-
-            ligne.debit_length = metres
-            rapport.append(_(
-                "%(article)s : %(bav)s → %(bap)s barre(s), "
-                "%(mav).3f → %(map).3f m",
-                article=profile.display_name,
-                bav=avant, bap=barres, mav=importe, map=metres))
+            # Zero metre n'ouvre pas de ligne : une nomenclature qui porte un
+            # profile a la quantite nulle ne demande rien, et une ligne de
+            # besoin a zero barre serait refusee par la contrainte.
+            if metres <= 0:
+                continue
+            if not longueur:
+                refus.append(_(
+                    "%(article)s : ajouté aux nomenclatures, mais sa longueur "
+                    "de barre est inconnue. Rien n'a été ajouté au besoin "
+                    "matière.", article=profile.display_name))
+                continue
+            plan.append({
+                "product": profile,
+                "ligne": False,
+                "geste": "ajoute",
+                "base": 0.0,
+                "ecart": metres,
+                "barres_avant": 0.0,
+                "barres_apres": self._barres_au_quotient(metres, longueur),
+                "metres_avant": 0.0,
+                "metres_apres": metres,
+                "longueur": longueur,
+            })
 
         # LES PROFILES RETIRES DES NOMENCLATURES.
         #
@@ -483,32 +648,101 @@ class FmaLotFabrication(models.Model):
                 "Retraits non faits : toutes les nomenclatures de débit du "
                 "lot n'ont pas pu être lues. Un profilé absent peut l'être "
                 "faute de lecture, et non parce qu'il a été supprimé."))
-            return rapport, refus
+            return plan, refus
 
-        # SEULES LES LIGNES QUI VIENNENT DE L'IMPORT. Une ligne ajoutee a la
-        # main n'a pas de debit_length : personne ne l'a deduite d'un plan de
-        # coupe, et ce n'est pas a nous de la defaire.
+        # SEULES LES LIGNES QUI VIENNENT D'UN PLAN DE COUPE. Une ligne
+        # ajoutee a la main n'a pas de debit_length : personne ne l'a deduite
+        # d'un plan de coupe, et ce n'est pas a nous de la defaire. On ne se
+        # fie pas a pricer_qty pour cela : la migration du 09/12 l'a renseigne
+        # sur TOUTES les lignes anciennes, y compris celles-la.
         #
         # LA LIGNE PART ENTIEREMENT. On retranchait jusqu'ici les barres
         # ENTIERES que les metres rendus liberaient, et la barre entamee
         # restait. C'est juste quand une nomenclature RACCOURCIT -- la scie a
         # toujours besoin de cette barre. Ce ne l'est pas quand le profile est
         # RETIRE : il ne figure plus a aucun plan de coupe, donc plus rien ne
-        # sera coupe dedans. Sur A24-01-00212/2, CZ20007 et FZ16561 gardaient
-        # ainsi une barre chacun, achetee pour rien, parce que leurs metres ne
-        # tombaient pas juste sur la longueur de barre.
-        #
-        # La longueur de barre n'entre donc plus en jeu ici : il n'y a plus
-        # rien a mesurer pour retirer, et plus de refus possible.
-        retires = self.material_line_ids.filtered(
-            lambda l: l.product_id not in besoin and l.debit_length > 0)
-        for ligne in retires:
+        # sera coupe dedans.
+        for ligne in self.material_line_ids.filtered(
+                lambda l: l.product_id not in besoin and l.debit_length > 0):
+            plan.append({
+                "product": ligne.product_id,
+                "ligne": ligne,
+                "geste": "retire",
+                "base": ligne.pricer_qty,
+                "ecart": -ligne.debit_length,
+                "barres_avant": ligne.product_qty,
+                "barres_apres": 0.0,
+                "metres_avant": ligne.debit_length,
+                "metres_apres": 0.0,
+            })
+        return plan, refus
+
+    def _appliquer_besoin_nomenclatures(self, besoin, mesurable=True):
+        """Ecrit l'ajustement dans le besoin matiere. Rend (rapport, refus).
+
+        Toute modification de cette regle passe d'abord par
+        docs/pilotage/regle-barres-lot.md et par les tests des cas reels.
+
+        ``mesurable`` dit si TOUTES les nomenclatures du lot ont pu etre
+        lues. Quand l'une resiste, on ne retire rien.
+        """
+        self.ensure_one()
+        Ligne = self.env["fma.lot.material.line"]
+        plan, refus = self._plan_ajustement_barres(besoin, mesurable=mesurable)
+        rapport, a_retirer = [], Ligne.browse()
+
+        for etape in plan:
+            profile = etape["product"]
+            if etape["geste"] == "retire":
+                a_retirer |= etape["ligne"]
+                rapport.append(_(
+                    "%(article)s : retiré des nomenclatures, ses %(bav)s "
+                    "barre(s) quittent le besoin matière",
+                    article=profile.display_name, bav=etape["barres_avant"]))
+                continue
+            if etape["geste"] == "solde":
+                a_retirer |= etape["ligne"]
+                rapport.append(_(
+                    "%(article)s : la nomenclature n'en demande plus rien, "
+                    "ses %(bav)s barre(s) quittent le besoin matière",
+                    article=profile.display_name, bav=etape["barres_avant"]))
+                continue
+
+            if etape["geste"] == "ajoute":
+                # LE REPERE EST POSE A SA VALEUR DU JOUR, et non a zero :
+                # sans cela, le prochain ajustement relirait tout cet ecart
+                # comme une nouvelle modification et doublerait les barres.
+                # Le repere dit « ce que la nomenclature demandait quand
+                # cette ligne a rejoint le besoin matiere » — pour celle-ci,
+                # c'est maintenant.
+                Ligne.create({
+                    "lot_id": self.id,
+                    "product_id": profile.id,
+                    "product_qty": etape["barres_apres"],
+                    "product_uom_id": profile.uom_id.id,
+                    "bar_length": etape["longueur"],
+                    "debit_length": etape["metres_apres"],
+                    "pricer_qty": 0.0,
+                    "pricer_debit_length": 0.0,
+                    "bom_debit_length_import": etape["metres_apres"],
+                    "note": "Ajouté depuis la nomenclature de débit",
+                })
+            else:
+                etape["ligne"].write({
+                    "product_qty": etape["barres_apres"],
+                    "debit_length": etape["metres_apres"],
+                })
+
             rapport.append(_(
-                "%(article)s : retiré des nomenclatures, ses %(bav)s "
-                "barre(s) quittent le besoin matière",
-                article=ligne.product_id.display_name,
-                bav=ligne.product_qty))
-        retires.unlink()
+                "%(article)s : %(bav)s → %(bap)s barre(s), "
+                "%(mav).3f → %(map).3f m "
+                "(LOGIKAL : %(base)s, nomenclature : %(ecart)+.3f m)",
+                article=profile.display_name,
+                bav=etape["barres_avant"], bap=etape["barres_apres"],
+                mav=etape["metres_avant"], map=etape["metres_apres"],
+                base=etape["base"], ecart=etape["ecart"]))
+
+        a_retirer.unlink()
         return rapport, refus
 
     def _rendre_compte_reprise(self, rapport, refus):
@@ -541,11 +775,21 @@ class FmaLotFabrication(models.Model):
         modification. On ne bloquait donc pas ceux qui en avaient le plus
         besoin, et on bloquait les autres pour rien.
 
-        On reprend desormais SYSTEMATIQUEMENT, juste avant de generer. La
-        reprise compare les nomenclatures au besoin matiere lui-meme, pas
-        des horodatages : elle est juste quelle que soit la date. Et elle ne
-        touche rien ni ne dit rien quand rien n'a change — cf. la tolerance
-        d'un centimetre.
+        On ajuste desormais SYSTEMATIQUEMENT, juste avant de generer. Et
+        l'ajustement ne compare ni des horodatages ni deux mesures
+        differentes : il compare la nomenclature A ELLE-MEME, telle que
+        l'import l'a trouvee. L'ecart d'un lot auquel personne n'a touche est
+        donc exactement zero, et rien n'est ni reecrit ni poste.
+
+        CE QUI A CHANGE LE 09/12/2026. On recalculait TOUTES les barres au
+        quotient des metres de la nomenclature, des que l'ecart avec les
+        metres de LOGIKAL depassait un centimetre. Deux mesures qui ne
+        tombent jamais exactement juste : l'arrondi des nomenclatures
+        suffisait a franchir ce seuil, et le quotient ignorait le groupement
+        des coupes du plan de coupe. Sur A26-03-01194/1, 12 barres sont
+        devenues 10. Le besoin matiere part desormais du plan de coupe et ne
+        bouge que de l'ecart de la nomenclature.
+        cf. docs/pilotage/regle-barres-lot.md
 
         UN LOT QUI A DEJA SON OF DE DEBIT EST LAISSE TEL QUEL : ses
         composants sont figes, le besoin matiere ne les atteint plus. On
