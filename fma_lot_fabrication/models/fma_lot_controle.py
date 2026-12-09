@@ -85,7 +85,13 @@ class FmaLotFabrication(models.Model):
     # Les cinq controles
     # ------------------------------------------------------------------
     def _controle_quantites(self, codes=None):
-        """La liste des ecarts, en texte. Vide quand tout concorde."""
+        """La liste des ecarts, en texte. Vide quand tout concorde.
+
+        Toute modification de cette regle passe d'abord par
+        docs/pilotage/regle-barres-lot.md et par les tests des cas reels.
+        Ce que ces cinq controles mesurent y est ecrit, avec les lots ou
+        chaque ecart s'est vu.
+        """
         return [texte
                 for _code, texte in self._controle_quantites_detaille(codes)]
 
