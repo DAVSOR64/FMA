@@ -224,7 +224,72 @@
     # poste quand rien ne bouge : sinon le fil du lot deviendrait illisible.
     # Une nomenclature illisible n'arrete plus la generation — elle est
     # signalee, et on continue.
-    "version": "19.0.1.60.13",
+    # 1.60.14 : un profile RETIRE des nomenclatures quitte le besoin
+    # matiere en entier. On n'en retranchait que les barres ENTIERES que ses
+    # metres liberaient, et la barre entamee restait : juste quand une
+    # nomenclature raccourcit — la scie a toujours besoin de cette barre —,
+    # faux quand le profile sort, car plus rien n'y sera coupe. CZ20007 et
+    # FZ16561 gardaient ainsi une barre chacun sur A24-01-00212/2. Plus rien
+    # a mesurer pour retirer : une longueur de barre inconnue n'arrete plus
+    # le retrait.
+    # 1.60.15 : une nomenclature de debit QUI MANQUE n'est plus lue comme
+    # une nomenclature vide. Les deux rendaient le meme resultat — aucun
+    # metre —, et ce silence valait « ces profiles ont ete retires » : un lot
+    # dont aucune menuiserie n'avait de nomenclature de debit perdait TOUT
+    # son besoin matiere, et son OF de debit naissait sans une barre. Depuis
+    # que la reprise tourne a chaque « Generer les OF » (1.60.13), le seul
+    # bouton suffisait a le vider. Trois cas donnaient ce silence, et aucun
+    # ne vaut un retrait : le lot saisi a la main ou importe avant que le
+    # lien vers l'ensemble debite n'existe, la nomenclature supprimee ou
+    # archivee, et la ligne Chantier — ou la menuiserie ne fabrique plus
+    # rien et ou c'est l'affaire qui porte la nomenclature. Ils sont
+    # desormais NOMMES dans le fil du lot, et aucun retrait n'a lieu : meme
+    # arbitrage que pour une ligne illisible, une barre en trop se voit au
+    # magasin, une barre manquante arrete la scie.
+    # 1.60.16 : le NOMBRE DE BARRES se recalcule sur le total, et non par
+    # increment. On ajoutait a ce qu'on avait les barres qu'il fallait pour
+    # l'ECART seul, sans regarder ce qui restait de libre dans la derniere
+    # barre deja comptee : 13 m tiennent dans 3 barres de 6,50 m — 19,50 m
+    # de capacite —, et les 2,30 m de plus en reclamaient une quatrieme
+    # alors que la troisieme etait a peine entamee. Sur A24-01-00211/1,
+    # 15,30 m ressortaient en 4 barres quand LOGIKAL en donne 3. Le meme
+    # travers jouait a la baisse, par barres entieres liberees.
+    #
+    # LE PLAN DE COUPE DU PRICER N'EST PAS PERDU : on ne touche la ligne que
+    # lorsque l'ecart depasse la tolerance, donc un lot dont la nomenclature
+    # n'a pas bouge garde ses barres telles que le pricer les a posees —
+    # chute du nesting comprise. Des que la nomenclature bouge, ce plan ne
+    # vaut plus, et le quotient est la seule mesure dont on dispose.
+    # 1.60.17 : L'IMPORT CREE LUI-MEME LES PROFILES QUI LUI MANQUENT, aux
+    # regles de sqlite_connector. Le partage des taches datait d'avant les
+    # lots : le connecteur creait les articles depuis AllArticles /
+    # AllProfiles, l'import n'avait qu'a les retrouver. Les lots ont ajoute
+    # deux chemins — la nomenclature de debit et le besoin matiere — qui
+    # exigent de resoudre CHAQUE profile par CHAQUE teinte, soit plusieurs
+    # dizaines de variantes par lot la ou il en fallait une par menuiserie.
+    # La matrice profile x teinte n'a jamais ete complete ; rien ne la lisait,
+    # donc rien ne le disait. Sur A26-03-01194/1 — teinte YANAT.370 et son
+    # bicolore avec C9016.370 — 14 couples manquaient, 55 barres n'etaient
+    # pas reprises, et le lot ne pouvait pas etre confirme.
+    #
+    # La creation existait deja dans le moteur (_creer_article, _creer_vitrage)
+    # mais n'etait branchee que sur les composants de la nomenclature. Elle
+    # l'est maintenant sur les deux chemins du lot. Un profile n'est pas de la
+    # quincaillerie : _creer_profile lui pose la categorie des profiles, son
+    # unite — la BARRE de sa longueur, lue dans le plan de coupe et comparee
+    # en nombres comme le fait le connecteur —, sa longueur en metres, sa
+    # nature et son fournisseur. Sans cela, un profile cree a la piece ne
+    # saurait plus convertir un besoin en metres en nombre de barres.
+    #
+    # LES DEUX SENS D'UN BICOLORE RESTENT DEUX ARTICLES. Le fichier de
+    # A26-03-01194/1 porte TFZ16590 dans les deux : 5 barres en
+    # YANAT.370/C9016.370 et 2 en C9016.370/YANAT.370 — meme dormant, pose
+    # dans l'autre sens. Les confondre par une normalisation de l'ordre de la
+    # paire ferait laquer deux barres a l'envers.
+    #
+    # Et un manque ne s'ecrit plus qu'une fois : il etait repete par
+    # menuiserie, 74 lignes pour 14 faits.
+    "version": "19.0.1.60.17",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """

@@ -317,13 +317,59 @@ class FmaLotFabrication(models.Model):
             self._rendre_compte_reprise(rapport, refus)
         return rapport, refus
 
+    def _nomenclature_debit_lisible(self, article):
+        """L'ensemble debite a-t-il une nomenclature qui DIT quelque chose ?
+
+        Une nomenclature absente, archivee ou sans lignes ne dit pas « ce
+        profile n'est plus requis » : elle ne dit rien. La distinction est
+        tout le sujet du refus qui suit — cf. _besoin_des_nomenclatures_debit.
+        """
+        self.ensure_one()
+        bom = self.env["mrp.bom"]._bom_find(
+            article, company_id=self.company_id.id, bom_type="normal"
+        ).get(article)
+        return bool(bom and bom.bom_line_ids)
+
     def _besoin_des_nomenclatures_debit(self):
-        """``({article: metres}, [lignes non mesurables])`` pour tout le lot."""
+        """``({article: metres}, [lignes non mesurables])`` pour tout le lot.
+
+        UNE NOMENCLATURE QUI MANQUE N'EST PAS UNE NOMENCLATURE VIDE. Les deux
+        rendaient jusqu'ici le meme resultat -- aucun metre --, et le silence
+        valait alors « ces profiles ont ete retires », donc leur retrait du
+        besoin matiere. Un lot dont AUCUNE menuiserie n'a de nomenclature de
+        debit perdait ainsi tout son besoin matiere, et son OF de debit
+        naissait sans une barre. Depuis que la reprise tourne a chaque
+        « Generer les OF », il suffisait du bouton pour le vider.
+
+        Trois cas donnent ce silence, et aucun ne vaut un retrait : le lot
+        saisi a la main, ou importe avant que le lien vers l'ensemble debite
+        n'existe (le meme repli qu'on trouve dans _generate_debit_order) ; la
+        nomenclature supprimee ou archivee par erreur ; et la ligne Chantier,
+        ou la menuiserie ne fabrique plus rien et ou c'est l'affaire qui
+        porte la nomenclature.
+
+        On les NOMME donc en refus, ce qui coupe les retraits sans arreter la
+        reprise des quantites. Meme arbitrage que pour une ligne illisible :
+        entre retirer a tort et laisser en trop, on laisse -- une barre en
+        trop se voit au magasin, une barre manquante arrete la scie.
+        """
         self.ensure_one()
         besoin, refus = {}, []
         for ligne in self.line_ids:
+            if not ligne.product_qty:
+                continue
             article = ligne.product_debit_id
-            if not article or not ligne.product_qty:
+            if not article:
+                refus.append(_(
+                    "%(menuiserie)s : aucun ensemble débité ne lui est "
+                    "rattaché, il n'y a pas de nomenclature à lire.",
+                    menuiserie=ligne.product_id.display_name or _("ligne")))
+                continue
+            if not self._nomenclature_debit_lisible(article):
+                refus.append(_(
+                    "%(ensemble)s : aucune nomenclature de débit active, ou "
+                    "elle est vide. Rien n'en est déduit.",
+                    ensemble=article.display_name))
                 continue
             mesures, non_mesurables, par_unite = (
                 self._metres_par_article_de_profile(article))
@@ -336,6 +382,19 @@ class FmaLotFabrication(models.Model):
             for profile, metres in mesures.items():
                 besoin[profile] = besoin.get(profile, 0.0) + metres * facteur
         return besoin, refus
+
+    @api.model
+    def _barres_pour(self, metres, longueur):
+        """Combien de barres de ``longueur`` pour couvrir ``metres``.
+
+        Au-dessus, et en entier : une demi-barre ne se commande pas. Le
+        1e-6 evite qu'un quotient exactement rond — 19,50 m en barres de
+        6,50 — ne monte d'une barre sur un bruit de flottant. Meme motif
+        que la scission des achats partages (_scinder_une_ligne_achat).
+        """
+        if longueur <= 0:
+            return 0.0
+        return float(math.ceil(metres / longueur - 1e-6))
 
     def _appliquer_besoin_nomenclatures(self, besoin, mesurable=True):
         """Ecrit l'ecart dans le besoin matiere. Rend (rapport, refus).
@@ -366,8 +425,25 @@ class FmaLotFabrication(models.Model):
                     "modifié.", article=profile.display_name))
                 continue
 
+            # LE NOMBRE DE BARRES SE RECALCULE SUR LE TOTAL, jamais par
+            # increment. On ajoutait a ce qu'on avait les barres qu'il
+            # fallait pour l'ECART seul, sans regarder ce qui restait de
+            # libre dans la derniere barre deja comptee : 13 m tiennent dans
+            # 3 barres de 6,50 m — 19,50 m de capacite —, et les 2,30 m de
+            # plus en reclamaient une quatrieme alors que la troisieme etait
+            # a peine entamee. Sur A24-01-00211/1, 15,30 m ressortaient en
+            # 4 barres quand LOGIKAL en annonce 3. Le meme travers jouait a
+            # la baisse, par barres entieres liberees.
+            #
+            # LE PLAN DE COUPE DU PRICER N'EST PAS PERDU POUR AUTANT. Il
+            # peut demander plus que le quotient — la chute que le nesting
+            # laisse —, et c'est pourquoi on ne touche la ligne QUE lorsque
+            # l'ecart depasse la tolerance : un lot dont la nomenclature n'a
+            # pas bouge garde ses barres telles que le pricer les a posees.
+            # Des qu'elle bouge, en revanche, ce plan ne vaut plus, et le
+            # quotient est la seule mesure dont on dispose.
+            barres = self._barres_pour(metres, longueur)
             if not ligne:
-                barres = math.ceil(metres / longueur)
                 avant = 0.0
                 ligne = Ligne.create({
                     "lot_id": self.id,
@@ -379,10 +455,6 @@ class FmaLotFabrication(models.Model):
                 })
             else:
                 avant = ligne.product_qty
-                if ecart > 0:
-                    barres = avant + math.ceil(ecart / longueur)
-                else:
-                    barres = max(0.0, avant - math.floor(-ecart / longueur))
                 ligne.product_qty = barres
 
             ligne.debit_length = metres
@@ -400,45 +472,43 @@ class FmaLotFabrication(models.Model):
         # dans les achats. Constate sur A24-01-00212/2 — CZ20007 et FZ16561
         # supprimes des nomenclatures, toujours commandes.
         #
-        # ON NE RETIRE RIEN SI UNE NOMENCLATURE N'EST PAS MESURABLE. Un
-        # article absent de `besoin` peut alors l'etre parce qu'on n'a pas su
-        # lire sa ligne, et non parce qu'on l'a supprime. Entre retirer a
-        # tort et laisser en trop, on laisse : une barre en trop se voit au
-        # magasin, une barre manquante arrete la scie.
+        # ON NE RETIRE RIEN TANT QU'UNE NOMENCLATURE N'A PAS ETE LUE. Un
+        # article absent de `besoin` peut l'etre parce qu'on n'a pas su lire
+        # sa ligne, ou parce que la nomenclature elle-meme manque -- et non
+        # parce qu'on l'a supprime. Entre retirer a tort et laisser en trop,
+        # on laisse : une barre en trop se voit au magasin, une barre
+        # manquante arrete la scie.
         if not mesurable:
             refus.append(_(
-                "Retraits non faits : une nomenclature n'est pas mesurable. "
-                "Un profilé absent peut l'être faute de lecture, et non "
-                "parce qu'il a été supprimé."))
+                "Retraits non faits : toutes les nomenclatures de débit du "
+                "lot n'ont pas pu être lues. Un profilé absent peut l'être "
+                "faute de lecture, et non parce qu'il a été supprimé."))
             return rapport, refus
 
         # SEULES LES LIGNES QUI VIENNENT DE L'IMPORT. Une ligne ajoutee a la
         # main n'a pas de debit_length : personne ne l'a deduite d'un plan de
         # coupe, et ce n'est pas a nous de la defaire.
+        #
+        # LA LIGNE PART ENTIEREMENT. On retranchait jusqu'ici les barres
+        # ENTIERES que les metres rendus liberaient, et la barre entamee
+        # restait. C'est juste quand une nomenclature RACCOURCIT -- la scie a
+        # toujours besoin de cette barre. Ce ne l'est pas quand le profile est
+        # RETIRE : il ne figure plus a aucun plan de coupe, donc plus rien ne
+        # sera coupe dedans. Sur A24-01-00212/2, CZ20007 et FZ16561 gardaient
+        # ainsi une barre chacun, achetee pour rien, parce que leurs metres ne
+        # tombaient pas juste sur la longueur de barre.
+        #
+        # La longueur de barre n'entre donc plus en jeu ici : il n'y a plus
+        # rien a mesurer pour retirer, et plus de refus possible.
         retires = self.material_line_ids.filtered(
             lambda l: l.product_id not in besoin and l.debit_length > 0)
         for ligne in retires:
-            profile = ligne.product_id
-            longueur = ligne.bar_length or (
-                profile.x_studio_longueur_m
-                if "x_studio_longueur_m" in profile._fields else 0.0) or 0.0
-            if not longueur:
-                refus.append(_(
-                    "%(article)s : retiré des nomenclatures, mais sa longueur "
-                    "de barre est inconnue. Ses barres restent en place.",
-                    article=profile.display_name))
-                continue
-            avant = ligne.product_qty
-            barres = max(
-                0.0, avant - math.floor(ligne.debit_length / longueur))
-            nom = profile.display_name
-            if barres <= 0:
-                ligne.unlink()
-            else:
-                ligne.write({"product_qty": barres, "debit_length": 0.0})
             rapport.append(_(
-                "%(article)s : retiré des nomenclatures, %(bav)s → %(bap)s "
-                "barre(s)", article=nom, bav=avant, bap=barres))
+                "%(article)s : retiré des nomenclatures, ses %(bav)s "
+                "barre(s) quittent le besoin matière",
+                article=ligne.product_id.display_name,
+                bav=ligne.product_qty))
+        retires.unlink()
         return rapport, refus
 
     def _rendre_compte_reprise(self, rapport, refus):

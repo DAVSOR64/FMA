@@ -45,6 +45,17 @@ class TestNomenclatureDebitModifiee(TransactionCase):
             "default_code": "TEST-PROF-2",
             "uom_id": cls.metre.id,
         })
+        # LE TEMOIN RESTE A LA NOMENCLATURE quand on en retire l'autre
+        # profile. Une nomenclature VIDE ne dit pas « plus rien a debiter »,
+        # elle ne dit rien : la reprise refuse alors tout retrait, et ces
+        # tests ne mesureraient plus le retrait mais la garde. Le cas du
+        # terrain est bien celui-la -- A24-01-00212/2 : deux profiles retires
+        # d'une nomenclature qui en gardait d'autres.
+        cls.temoin = Product.create({
+            "name": "Profile TEST temoin",
+            "default_code": "TEST-PROF-T",
+            "uom_id": cls.metre.id,
+        })
 
         cls.menuiserie = Product.create({"name": "Menuiserie TEST"})
         cls.ensemble = Product.create({"name": "Debit - Menuiserie TEST"})
@@ -54,11 +65,18 @@ class TestNomenclatureDebitModifiee(TransactionCase):
             "product_tmpl_id": cls.ensemble.product_tmpl_id.id,
             "product_qty": 1.0,
             "type": "normal",
-            "bom_line_ids": [(0, 0, {
-                "product_id": cls.profile.id,
-                "product_qty": 10.0,
-                "product_uom_id": cls.metre.id,
-            })],
+            "bom_line_ids": [
+                (0, 0, {
+                    "product_id": cls.profile.id,
+                    "product_qty": 10.0,
+                    "product_uom_id": cls.metre.id,
+                }),
+                (0, 0, {
+                    "product_id": cls.temoin.id,
+                    "product_qty": 1.0,
+                    "product_uom_id": cls.metre.id,
+                }),
+            ],
         })
 
         partner = cls.env["res.partner"].create({"name": "Client TEST"})
@@ -83,6 +101,16 @@ class TestNomenclatureDebitModifiee(TransactionCase):
                 "bar_length": 6.5,
                 # 2 menuiseries x 10 m : ce que le plan de coupe a mesure.
                 "debit_length": 20.0,
+            }), (0, 0, {
+                # Le temoin, a l'equilibre : la nomenclature demande
+                # 2 x 1 m, le besoin matiere en porte autant. L'ecart est
+                # nul, donc la reprise ne le touche jamais et aucun test
+                # n'a a en tenir compte.
+                "product_id": cls.temoin.id,
+                "product_qty": 1.0,
+                "product_uom_id": cls.metre.id,
+                "bar_length": 6.5,
+                "debit_length": 2.0,
             })],
         })
         cls._dater(cls.lot)
@@ -96,6 +124,20 @@ class TestNomenclatureDebitModifiee(TransactionCase):
     def _ligne_matiere(self, produit):
         return self.lot.material_line_ids.filtered(
             lambda l: l.product_id == produit)
+
+    def _ligne_bom(self, produit):
+        return self.bom.bom_line_ids.filtered(
+            lambda l: l.product_id == produit)
+
+    def _retirer_de_la_nomenclature(self, produit):
+        """Retire UN profile de la nomenclature, qui garde le temoin.
+
+        C'est le geste du metier : on corrige une nomenclature, on n'en
+        efface pas le contenu. Et c'est ce qui distingue « ce profile n'est
+        plus requis » de « cette nomenclature ne dit rien » -- la seconde
+        n'autorise aucun retrait (cf. _nomenclature_debit_lisible).
+        """
+        self._ligne_bom(produit).unlink()
 
     # ------------------------------------------------------------------
     def test_sans_modification_rien_ne_bloque(self):
@@ -187,16 +229,54 @@ class TestNomenclatureDebitModifiee(TransactionCase):
         # Et plus rien ne bloque.
         self.assertEqual(self.lot._nomenclatures_debit_modifiees(), {})
 
-    def test_reprise_ne_retire_que_des_barres_liberees(self):
-        """10 m -> 6,5 m par ensemble : 7 m de moins, soit 1 barre entiere."""
-        self.bom.bom_line_ids[0].product_qty = 6.5
+    def test_reprise_recalcule_les_barres_a_la_baisse(self):
+        """10 m -> 6,5 m par ensemble, 2 ensembles : 13 m, soit 2 barres.
+
+        On retranchait les barres ENTIERES que les metres rendus liberaient
+        — 7 m de moins, donc UNE barre —, ce qui laissait 3 barres pour
+        13 m. Le nombre de barres se mesure sur le total : 13 / 6,5 = 2."""
+        self._ligne_bom(self.profile).product_qty = 6.5
         self._dater(self.lot)
-        avant = self._ligne_matiere(self.profile).product_qty
         self.lot.action_reprendre_nomenclatures_debit()
         ligne = self._ligne_matiere(self.profile)
-        # 20 m -> 13 m : 7 m liberes, soit UNE barre de 6,5 m seulement.
-        self.assertEqual(ligne.product_qty, avant - 1.0)
+        self.assertEqual(ligne.product_qty, 2.0)
         self.assertAlmostEqual(ligne.debit_length, 13.0, places=3)
+
+    def test_une_barre_entamee_absorbe_les_metres_en_plus(self):
+        """LE CAS A24-01-00211/1 : 15,30 m en barres de 6,50 m font 3.
+
+        3 barres couvrent 19,50 m. 13 m en occupaient deux et demie : les
+        2,30 m de plus tiennent dans la troisieme. On ajoutait pourtant les
+        barres de l'ECART seul — une de plus —, sans regarder ce qui restait
+        de libre, et Odoo annoncait 4 barres quand LOGIKAL en donne 3."""
+        ligne = self._ligne_matiere(self.profile)
+        ligne.write({"product_qty": 3.0, "debit_length": 13.0})
+        # 7,65 m par ensemble, 2 ensembles : 15,30 m.
+        self._ligne_bom(self.profile).product_qty = 7.65
+        self._dater(self.lot)
+
+        self.lot.action_reprendre_nomenclatures_debit()
+        ligne = self._ligne_matiere(self.profile)
+        self.assertAlmostEqual(ligne.debit_length, 15.30, places=3)
+        self.assertEqual(
+            ligne.product_qty, 3.0,
+            "les 2,30 m de plus tiennent dans la barre deja entamee")
+
+    def test_un_quotient_rond_ne_monte_pas_d_une_barre(self):
+        """19,50 m en barres de 6,50 font 3 barres, pas 4.
+
+        Le quotient est exactement rond : sans la marge, un bruit de
+        flottant ferait commander une barre pour rien."""
+        ligne = self._ligne_matiere(self.profile)
+        ligne.write({"product_qty": 1.0, "debit_length": 1.0})
+        # 9,75 m par ensemble, 2 ensembles : 19,50 m.
+        self._ligne_bom(self.profile).product_qty = 9.75
+        self._dater(self.lot)
+
+        self.lot.action_reprendre_nomenclatures_debit()
+        ligne = self._ligne_matiere(self.profile)
+        self.assertAlmostEqual(ligne.debit_length, 19.50, places=3)
+        self.assertEqual(ligne.product_qty, 3.0)
 
     def test_profile_retire_de_la_nomenclature_quitte_le_besoin(self):
         """Un profile retire des nomenclatures ne doit plus etre achete.
@@ -205,7 +285,7 @@ class TestNomenclatureDebitModifiee(TransactionCase):
         les deux sont liberees, et la ligne disparait."""
         ligne = self._ligne_matiere(self.profile)
         ligne.write({"product_qty": 2.0, "debit_length": 13.0})
-        self.bom.bom_line_ids.unlink()
+        self._retirer_de_la_nomenclature(self.profile)
         self._dater(self.lot)
 
         self.lot.action_reprendre_nomenclatures_debit()
@@ -214,21 +294,37 @@ class TestNomenclatureDebitModifiee(TransactionCase):
             "le profile n'est plus dans aucune nomenclature : "
             "ses barres n'ont plus de raison d'etre achetees")
 
-    def test_retrait_partiel_ne_libere_que_les_barres_entieres(self):
-        """10 m rendus sur des barres de 6,5 m : une seule se libere.
+    def test_profile_retire_part_meme_si_une_barre_est_entamee(self):
+        """10 m coupes dans 2 barres de 6,5 m : les deux partent quand meme.
 
-        La barre entamee reste : le plan de coupe du pricer la prevoyait,
-        et la retirer laisserait la scie sans matiere."""
+        Retrancher les seules barres ENTIERES liberees laissait ici une barre
+        au besoin matiere, achetee pour rien : le profile n'est plus a aucun
+        plan de coupe, donc plus rien n'y sera coupe. C'est le cas de CZ20007
+        et FZ16561 sur A24-01-00212/2."""
         ligne = self._ligne_matiere(self.profile)
         ligne.write({"product_qty": 2.0, "debit_length": 10.0})
-        self.bom.bom_line_ids.unlink()
+        self._retirer_de_la_nomenclature(self.profile)
         self._dater(self.lot)
 
         self.lot.action_reprendre_nomenclatures_debit()
+        self.assertFalse(
+            self._ligne_matiere(self.profile),
+            "retire des nomenclatures, le profile quitte le besoin en entier")
+
+    def test_profile_retire_part_sans_longueur_de_barre(self):
+        """Retirer ne mesure plus rien, donc une longueur inconnue n'arrete
+        plus le retrait. Avant, la ligne restait entiere."""
         ligne = self._ligne_matiere(self.profile)
-        self.assertTrue(ligne, "une barre reste, la ligne aussi")
-        self.assertEqual(ligne.product_qty, 1.0)
-        self.assertEqual(ligne.debit_length, 0.0)
+        ligne.write({"product_qty": 2.0, "debit_length": 10.0,
+                     "bar_length": 0.0})
+        self._retirer_de_la_nomenclature(self.profile)
+        self._dater(self.lot)
+
+        rapport, refus = self.lot._reprendre_nomenclatures_debit()
+        self.assertFalse(
+            self._ligne_matiere(self.profile),
+            "sans longueur de barre, le retrait reste possible")
+        self.assertFalse(refus, "il n'y a plus rien a mesurer pour retirer")
 
     def test_ligne_ajoutee_a_la_main_nest_pas_touchee(self):
         """Sans debit_length, elle ne vient pas d'un plan de coupe."""
@@ -241,7 +337,7 @@ class TestNomenclatureDebitModifiee(TransactionCase):
             "debit_length": 0.0,
             "note": "Ajoute a la main",
         })
-        self.bom.bom_line_ids.unlink()
+        self._retirer_de_la_nomenclature(self.profile)
         self._dater(self.lot)
 
         self.lot.action_reprendre_nomenclatures_debit()
@@ -259,3 +355,61 @@ class TestNomenclatureDebitModifiee(TransactionCase):
         self.assertEqual(self.lot._of_debit_actif(), ordre)
         with self.assertRaises(UserError):
             self.lot.action_reprendre_nomenclatures_debit()
+
+    # ------------------------------------------------------------------
+    # Une nomenclature qui manque n'est pas une nomenclature vide
+    # ------------------------------------------------------------------
+    def test_nomenclature_sans_ligne_ne_vide_pas_le_besoin(self):
+        """Le silence d'une nomenclature ne vaut pas « tout a ete retire ».
+
+        Les deux rendaient le meme resultat -- aucun metre --, et ce silence
+        emportait TOUT le besoin matiere du lot : son OF de debit naissait
+        alors sans une barre. Depuis que la reprise tourne a chaque
+        « Generer les OF », le bouton suffisait a le vider.
+        """
+        self.bom.bom_line_ids.unlink()
+        self._dater(self.lot)
+        avant = self._ligne_matiere(self.profile).product_qty
+
+        rapport, refus = self.lot._reprendre_nomenclatures_debit()
+        self.assertTrue(
+            refus, "le lot doit dire qu'il n'a trouve aucune nomenclature")
+        self.assertFalse(rapport, "rien ne peut avoir ete repris")
+        self.assertEqual(
+            self._ligne_matiere(self.profile).product_qty, avant,
+            "sans nomenclature a lire, aucune barre ne quitte le besoin")
+        self.assertTrue(self._ligne_matiere(self.temoin))
+
+    def test_nomenclature_archivee_ne_vide_pas_le_besoin(self):
+        """Le cas de la ligne Chantier.
+
+        La menuiserie n'y fabrique plus rien : sa nomenclature est archivee
+        et c'est l'affaire qui porte la fabrication. Le besoin matiere du
+        lot, lui, vient du plan de coupe et reste du.
+        """
+        self.bom.active = False
+        self._dater(self.lot)
+        avant = self._ligne_matiere(self.profile).product_qty
+
+        rapport, refus = self.lot._reprendre_nomenclatures_debit()
+        self.assertTrue(refus)
+        self.assertFalse(rapport)
+        self.assertEqual(
+            self._ligne_matiere(self.profile).product_qty, avant,
+            "une nomenclature archivee ne retire rien")
+
+    def test_ligne_sans_ensemble_debite_ne_vide_pas_le_besoin(self):
+        """Un lot saisi a la main n'a pas d'ensemble debite.
+
+        Il n'y a donc aucune nomenclature a lire, et rien a en deduire. Le
+        repli existe deja dans _generate_debit_order : ces lots sont reels.
+        """
+        self.lot.line_ids.product_debit_id = False
+        self._dater(self.lot)
+        avant = self._ligne_matiere(self.profile).product_qty
+
+        rapport, refus = self.lot._reprendre_nomenclatures_debit()
+        self.assertTrue(refus)
+        self.assertEqual(
+            self._ligne_matiere(self.profile).product_qty, avant,
+            "sans ensemble debite, le besoin matiere reste intact")
