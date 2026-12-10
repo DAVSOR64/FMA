@@ -346,7 +346,10 @@
     # reconnu, rien n'etait remis (A26-03-01194/1 toujours a 10 pour 12). Le
     # fichier, lui, est ce que LOGIKAL a calcule. Les rapports sont desormais
     # postes en HTML (Markup).
-    "version": "19.0.1.60.20",
+    # 1.60.21 : la lecture du fichier LOGIKAL saute un enregistrement dont
+    # le fichier n'est pas une base SQLite (vide, absent du filestore) et
+    # prend l'import precedent ; plus de trace d'erreur dans update.log.
+    "version": "19.0.1.60.21",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """
