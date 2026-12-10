@@ -16,10 +16,22 @@ moitie faites :
   l'assemblage — : les numeros n'etaient lus par rien, et Odoo en exigeait
   pourtant un par exemplaire a la cloture de l'OF d'affaire.
 
+OU SONT PASSES LES TESTS DE L'AFFAIRE. L'article « <commande>_AFF », ses
+deux kits et sa ligne de devis ne sont plus ecrits par ce module : ils le
+sont par sale.order._fma_sync_affaire_chantier(), dans fma_lot_fabrication.
+Leurs tests ont suivi, dans
+fma_lot_fabrication/tests/test_affaire_chantier_kits.py.
+
 CE QU'ILS NE FONT PAS. Ils ne rejouent pas un import complet : cela
 demanderait un fichier pricer et le parametrage FMA (entrepots, types
 d'operation, ateliers). On eprouve les methodes que l'import appelle, une a
 une. Le passage complet se controle sur la staging.
+
+PAS TESTE ICI, FAUTE DE FICHIER : que _sync_manufactured_product ECRIVE la
+nomenclature de la menuiserie avant de l'archiver. L'enchainement est ce qui
+donne aux kits de l'affaire leur source, et il se verifie sur la staging —
+une menuiserie d'affaire Chantier doit y porter une nomenclature archivee,
+et non plus aucune.
 """
 from odoo.tests import TransactionCase, tagged
 
@@ -115,56 +127,3 @@ class TestChantierAffaire(TransactionCase):
         self.assertTrue(
             bom.exists(), "supprimee, elle emporterait les OF qui s'y lient")
         self.assertFalse(bom.active, "elle ne doit plus produire")
-
-    # ------------------------------------------------------------------
-    # L'article de l'affaire
-    # ------------------------------------------------------------------
-    def test_l_article_de_l_affaire_est_fabrique_en_mto(self):
-        article = self.moteur._chantier_article_affaire(self.commande)
-        tmpl = article.product_tmpl_id
-        self.assertEqual(
-            article.default_code, "%s_AFF" % self.commande.name)
-        self.assertTrue(tmpl.is_storable)
-        if self.fabriquer:
-            self.assertIn(self.fabriquer, tmpl.route_ids,
-                          "sans « Fabriquer », aucun OF ne part")
-        if self.mto:
-            self.assertIn(self.mto, tmpl.route_ids,
-                          "sans MTO, les appros ne se rattachent pas")
-        self.assertEqual(tmpl.list_price, 0.0)
-        self.assertFalse(tmpl.purchase_ok)
-
-    def test_l_article_de_l_affaire_ne_se_cree_pas_deux_fois(self):
-        premier = self.moteur._chantier_article_affaire(self.commande)
-        second = self.moteur._chantier_article_affaire(self.commande)
-        self.assertEqual(premier, second, "un import de plus, un article de "
-                                          "plus, et deux nomenclatures")
-
-    def test_un_prix_pose_a_la_main_est_remis_a_zero(self):
-        article = self.moteur._chantier_article_affaire(self.commande)
-        article.product_tmpl_id.list_price = 950.0
-        self.moteur._chantier_article_affaire(self.commande)
-        self.assertEqual(
-            article.product_tmpl_id.list_price, 0.0,
-            "l'affaire facturee en plus des menuiseries doublerait le devis")
-
-    # ------------------------------------------------------------------
-    # La ligne de devis
-    # ------------------------------------------------------------------
-    def test_la_ligne_de_l_affaire_est_a_un_et_a_zero(self):
-        article = self.moteur._chantier_article_affaire(self.commande)
-        ligne = self.moteur._chantier_ligne_de_devis(self.commande, article)
-        self.assertEqual(ligne.product_uom_qty, 1.0)
-        self.assertEqual(ligne.price_unit, 0.0)
-        self.assertEqual(ligne.order_id, self.commande)
-
-    def test_la_ligne_de_l_affaire_est_unique_et_se_remet_en_place(self):
-        article = self.moteur._chantier_article_affaire(self.commande)
-        ligne = self.moteur._chantier_ligne_de_devis(self.commande, article)
-        ligne.write({"product_uom_qty": 4.0, "price_unit": 120.0})
-
-        encore = self.moteur._chantier_ligne_de_devis(self.commande, article)
-        self.assertEqual(encore, ligne, "une seule ligne d'affaire")
-        self.assertEqual(ligne.product_uom_qty, 1.0,
-                         "l'affaire se fabrique une fois")
-        self.assertEqual(ligne.price_unit, 0.0)

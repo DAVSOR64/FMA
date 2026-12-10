@@ -16,3 +16,4 @@ from . import res_config_settings
 from . import product_template
 from . import stock_picking
 from . import fma_lot_chantier
+from . import fma_affaire_chantier

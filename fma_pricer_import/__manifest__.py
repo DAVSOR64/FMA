@@ -416,7 +416,30 @@
     # 1.65.4 (= 1.60.21 sur main) : la lecture du fichier LOGIKAL saute un enregistrement dont
     # le fichier n'est pas une base SQLite (vide, absent du filestore) et
     # prend l'import precedent ; plus de trace d'erreur dans update.log.
-    "version": "19.0.1.65.4",
+    # 1.65.5 : CHANTIER — L'IMPORT GARDE LES NOMENCLATURES DES MENUISERIES
+    # comme sources, et n'ecrit plus l'affaire lui-meme.
+    #
+    # CE QUI CHANGE VRAIMENT. En Chantier, l'import n'ecrivait plus aucune
+    # nomenclature de menuiserie : il se contentait de desarmer l'article.
+    # Une affaire importee en Chantier n'avait donc AUCUNE trace Odoo de ce
+    # que ses menuiseries demandent, et toute reprise exigeait de redeposer
+    # le fichier. Elles sont desormais ecrites comme en Diffus — « <ref> »,
+    # « <ref>-DEB », « <ref>-QUI » — PUIS archivees : elles ne fabriquent
+    # rien, mais les kits de l'affaire s'en nourrissent.
+    #
+    # L'affaire elle-meme (article, kits, nomenclatures, ligne de devis) est
+    # ecrite par sale.order._fma_sync_affaire_chantier(), dans
+    # fma_lot_fabrication : elle agrege des donnees Odoo et peut donc tourner
+    # HORS IMPORT, ce qui rend le bouton « Recalculer l'affaire » possible.
+    # Pres de 290 lignes de ce module disparaissent avec ce deplacement.
+    #
+    # Les manques remontent par le chemin normal, celui du Diffus : on les
+    # recalculait a part, avec un article arbitraire, donc avec les mauvais
+    # postes de charge.
+    #
+    # Le besoin matiere pousse le KIT Debit a chaque ecriture — l'import, et
+    # l'ajustement des barres a « Generer les OF ».
+    "version": "19.0.1.65.5",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """

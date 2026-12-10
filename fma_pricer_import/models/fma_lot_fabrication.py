@@ -1083,6 +1083,10 @@ class FmaLotFabrication(models.Model):
                 base=etape["base"], ecart=etape["ecart"]))
 
         a_retirer.unlink()
+        # LE KIT DEBIT SUIT, en Chantier : l'OF de debit nait de sa
+        # nomenclature, et elle doit porter les barres qu'on vient
+        # d'ajuster.
+        self._fma_sync_kit_debit()
         return rapport, refus
 
     def _rendre_compte_reprise(self, rapport, refus):

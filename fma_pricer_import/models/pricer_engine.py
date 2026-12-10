@@ -2403,6 +2403,13 @@ class FmaPricerEngine(models.AbstractModel):
         # A26-03-01194/1. Compare a lui-meme, l'ecart d'un lot auquel
         # personne n'a touche est exactement zero.
         lot._figer_repere_nomenclatures()
+        # LE KIT DEBIT SUIT LE BESOIN MATIERE. En Chantier, l'OF de debit
+        # nait de la nomenclature du KIT Debit : si elle ne porte pas les
+        # memes barres que le besoin matiere, l'atelier couperait autre chose
+        # que ce que le magasin sort. Au premier import, le kit n'existe pas
+        # encore — _fma_sync_affaire_chantier l'ecrira en entier a la fin de
+        # apply() — et la methode passe son chemin sans rien dire.
+        lot._fma_sync_kit_debit()
         self._sync_lot_cuts(lot, lot_pivot, sale_lines)
         self._set_lot_debit_product(lot)
         # UN MANQUE, UNE LIGNE. Les manques sont accumules menuiserie par
