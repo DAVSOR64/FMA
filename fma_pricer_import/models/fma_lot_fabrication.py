@@ -1,12 +1,18 @@
 # -*- coding: utf-8 -*-
 """Rattachement d'un lot Odoo au lot du pricer, et suivi des manques d'import."""
+import base64
+import logging
 import math
+import os
+import tempfile
 from datetime import timedelta
 
 from markupsafe import Markup
 
 from odoo import _, api, fields, models
 from odoo.exceptions import UserError
+
+_logger = logging.getLogger(__name__)
 
 #: Marge entre l'ecriture des nomenclatures de debit et celle de la date du
 #: lot. L'import ecrit les nomenclatures pendant _sync_sale_lines, puis date
@@ -327,6 +333,7 @@ class FmaLotFabrication(models.Model):
                 "Le lot %s n'a pas d'OF de débit vivant : « Générer les OF » "
                 "reprend directement les barres LOGIKAL.", self.display_name))
 
+        self._rafraichir_base_logikal()
         besoin, refus = self._besoin_des_nomenclatures_debit()
         rapport, refus_plan = self._appliquer_besoin_nomenclatures(
             besoin, mesurable=not refus)
@@ -456,7 +463,7 @@ class FmaLotFabrication(models.Model):
         if refus:
             corps.append(_(
                 "<br/><b>Non mesuré</b> :<br/>%s", "<br/>".join(refus)))
-        self.message_post(body="".join(corps))
+        self.message_post(body=Markup("".join(corps)))
 
     def _reprendre_nomenclatures_debit(self):
         """L'ajustement lui-meme, SANS jamais lever. Rend (rapport, refus).
@@ -831,6 +838,134 @@ class FmaLotFabrication(models.Model):
             })
         return plan, refus
 
+    # ------------------------------------------------------------------
+    # LOGIKAL DIT 12, ODOO MET 12 : la base relue dans le fichier lui-meme
+    # ------------------------------------------------------------------
+    def _fichier_logikal(self):
+        """Le dernier fichier LOGIKAL importe sur une commande du lot.
+
+        Le bouton « Import Pricer » le garde sur un sqlite.connector, avec la
+        commande cible. Rend l'enregistrement, ou un recordset vide.
+        """
+        self.ensure_one()
+        commandes = self.line_ids.sale_line_id.order_id
+        if not commandes:
+            return self.env["sqlite.connector"]
+        return self.env["sqlite.connector"].sudo().search([
+            ("target_sale_order_id", "in", commandes.ids),
+            ("file", "!=", False),
+        ], order="id desc", limit=1)
+
+    def _barres_du_fichier_logikal(self, cache=None):
+        """``{article: (barres, longueur m, metres coupes)}`` lus dans LOGIKAL.
+
+        C'EST LA SEULE SOURCE QUI NE SE TROMPE PAS. Les rapports du fil, la
+        quantite du jour, la base posee par une migration : tout cela a ete
+        ecrit par Odoo, et Odoo s'est trompe du 02 au 09/12/2026. Le fichier,
+        lui, est ce que LOGIKAL a calcule : sur A26-03-01194/1, 12 barres de
+        TGY1202 bicolore et 6 de TGY1208.C9016.370.
+
+        Meme agregation que l'import (_sync_lot_materials) : barres du lot par
+        (reference, teinte), puis l'article par la meme recherche. Rien n'est
+        cree. Rend {} si le fichier ou le lot n'y sont pas — l'appelant garde
+        alors la base qu'il a.
+        """
+        self.ensure_one()
+        connecteur = self._fichier_logikal()
+        if not connecteur:
+            return {}
+        commande = connecteur.target_sale_order_id
+        Engine = self.env["fma.pricer.engine"]
+        cle_cache = connecteur.id
+        if cache is not None and cle_cache in cache:
+            devis = cache[cle_cache]
+        else:
+            devis = None
+            poignee, chemin = tempfile.mkstemp(
+                suffix=".sqlite3", prefix="fma_logikal_")
+            try:
+                with os.fdopen(poignee, "wb") as tmp:
+                    tmp.write(base64.b64decode(connecteur.file))
+                devis = Engine.read_file(
+                    chemin, source=connecteur.filename,
+                    site_defaut=Engine._etiquette_site(commande))
+            except Exception:  # noqa: BLE001 — sans fichier lisible, pas de base
+                _logger.exception(
+                    "Lecture du fichier LOGIKAL du lot %s", self.display_name)
+            finally:
+                try:
+                    os.unlink(chemin)
+                except OSError:
+                    pass
+            if cache is not None:
+                cache[cle_cache] = devis
+        if not devis:
+            return {}
+
+        cle = self.pricer_lot_key or self.logikal_ref
+        lot_pivot = next(
+            (l for l in devis.lots if (l.guid or l.ref) == cle
+             or l.ref == self.logikal_ref), None)
+        if lot_pivot is None:
+            return {}
+
+        besoin_mm = {}
+        for men in lot_pivot.menuiseries:
+            for coupe in men.debit:
+                k = (coupe.code, coupe.color)
+                besoin_mm[k] = besoin_mm.get(k, 0.0) + coupe.total_mm * men.qty
+        par_cle = {}
+        for barre in lot_pivot.bars:
+            k = (barre.code, barre.color)
+            entree = par_cle.setdefault(k, {"qty": 0.0, "bar": barre})
+            entree["qty"] += barre.qty
+
+        Engine = Engine.with_context(
+            fma_site=devis.site or Engine._etiquette_site(commande),
+            fma_affaire=devis.project.get("offer_no") or (commande.name or ""))
+        resultat = {}
+        for (code, couleur), entree in par_cle.items():
+            barre = entree["bar"]
+            article, _motif = Engine._find_product(
+                code, couleur, _("barre du plan de coupe"),
+                ref_fichier=getattr(barre, "ref_fichier", ""),
+                base_code=getattr(barre, "base_code", ""),
+                supplier=getattr(barre, "supplier", ""),
+                code_supplier=getattr(barre, "code_supplier", ""))
+            if not article:
+                continue
+            qty, _l, besoin = resultat.get(article, (0.0, 0.0, 0.0))
+            resultat[article] = (
+                qty + entree["qty"],
+                (barre.length_mm or 0.0) / 1000.0,
+                besoin + besoin_mm.get((code, couleur), 0.0) / 1000.0)
+        return resultat
+
+    def _rafraichir_base_logikal(self, cache=None):
+        """Recopie les barres du fichier LOGIKAL dans la base des lignes.
+
+        Ecrit pricer_qty et pricer_debit_length — jamais la quantite : c'est
+        l'ajustement (« Générer les OF ») qui la remet, par la regle du lot.
+        Rend la liste (article, ancienne base, base LOGIKAL) des lignes
+        changees.
+        """
+        self.ensure_one()
+        fichier = self._barres_du_fichier_logikal(cache=cache)
+        changes = []
+        for ligne in self.material_line_ids:
+            lu = fichier.get(ligne.product_id)
+            if not lu or lu[0] <= 0:
+                continue
+            barres, _longueur, metres = lu
+            if (abs((ligne.pricer_qty or 0.0) - barres) < 1e-6
+                    and abs((ligne.pricer_debit_length or 0.0) - metres) < 1e-3):
+                continue
+            changes.append(
+                (ligne.product_id.display_name, ligne.pricer_qty, barres))
+            ligne.write({"pricer_qty": barres,
+                         "pricer_debit_length": metres})
+        return changes
+
     def _etape_retablir_logikal(self, ligne):
         """L'etape qui remet une ligne au plan de coupe LOGIKAL, ou None.
 
@@ -948,7 +1083,7 @@ class FmaLotFabrication(models.Model):
         if refus:
             corps.append(_(
                 "<br/><b>Non repris</b> :<br/>%s", "<br/>".join(refus)))
-        self.message_post(body="".join(corps))
+        self.message_post(body=Markup("".join(corps)))
 
     def action_generate_orders(self):
         """Reprend les nomenclatures de debit, puis genere.
@@ -992,5 +1127,8 @@ class FmaLotFabrication(models.Model):
                 continue
             if lot._of_debit_actif():
                 continue
+            # LOGIKAL DIT 12, ODOO MET 12 : la base est relue dans le
+            # fichier importe avant chaque generation.
+            lot._rafraichir_base_logikal()
             lot._reprendre_nomenclatures_debit()
         return super().action_generate_orders()

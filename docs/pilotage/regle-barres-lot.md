@@ -157,3 +157,10 @@ passait son tour sur une nomenclature intacte. Désormais :
 - un OF de débit déjà sorti avec moins de barres que LOGIKAL se complète avec
   le bouton « Remettre l'OF de débit au niveau LOGIKAL » (refusé si le débit
   a démarré). Il ne retire jamais rien.
+
+## Complément du 10/12/2026 (bis) : la base se lit dans le fichier LOGIKAL
+
+La base `pricer_qty` n'est plus déduite de ce qu'Odoo a écrit : avant chaque
+« Générer les OF », et dans la migration 1.60.20, elle est **relue dans le
+fichier LOGIKAL** importé sur la commande (`sqlite.connector`). Le fil du lot
+ne sert plus que de repli quand le fichier manque.
