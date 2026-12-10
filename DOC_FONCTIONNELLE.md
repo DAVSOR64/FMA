@@ -239,8 +239,25 @@ Sur l'OF de débit, la **fin de fabrication macro** est renseignée automatiquem
 La variable LOGIKAL `UserInteger2` donne le site et la ligne : 0 = LRE Diffus, 1 = CBM Chantier, 2 = REM Chantier, 3 = LRE Chantier, 4 = CBM Diffus, 5 = REM Diffus. La ligne et le site sont portés par la commande (« Ligne de production », « Site de production ») et la ligne se lit dans l'atelier des OF : « LRE Chantier », « LRE Diffus »…
 
 * **Diffus** : rien ne change. Un ou plusieurs lots (8 menuiseries au plus), un OF de débit par lot, un OF d'assemblage par menuiserie.
-* **Chantier** : l'affaire tient en **un seul lot**, sans plafond. Les phases du fichier sont réunies à l'import. « Générer les OF » donne **un OF de débit** et **un OF d'assemblage d'affaire** (article « <commande>_ASM »). Les menuiseries en sortent en co-produits, chacune avec son numéro de série : une étiquette et un casier par menuiserie, comme en Diffus. La nomenclature reste sur chaque ligne de vente ; les OF par menuiserie créés par l'approvisionnement sont vidés dans l'OF d'affaire puis annulés. La complexité et la charge par poste sont celles des menuiseries additionnées : la planification est la même qu'en Diffus.
-* Scanner l'étiquette d'une menuiserie Chantier ouvre l'OF d'affaire ; le déclarer termine toute l'affaire.
+* **Chantier** (modèle du 10/12/2026) : l'affaire tient en **un seul lot**, sans plafond, et **une seule ligne de devis porte ce qui se fabrique**.
+
+  | Article | Code | Nomenclature | OF |
+  |---|---|---|---|
+  | Produit de l'affaire | `<commande>_AFF` | normale : 1 KIT Débit + 1 KIT Assemblage + tous les vitrages et panneaux, et les opérations d'assemblage cumulées par poste | OF d'assemblage |
+  | KIT Débit | `<commande>_AFF-DEB` | normale : les barres LOGIKAL (besoin matière du lot), et les opérations de débit cumulées | OF de débit |
+  | KIT Assemblage | `<commande>_AFF-ASM` | **phantom** : tout le reste (quincaillerie éclatée, accessoires) | aucun — Odoo l'éclate dans l'OF d'assemblage |
+
+  Le KIT Assemblage est en phantom : **c'est ce qui donne 2 OF et non 3**.
+
+  Les **lignes de menuiseries ne fabriquent plus rien** : leur article est non stocké, sans route ni numéro de série, et leur nomenclature `<ref>` / `<ref>-DEB` / `<ref>-QUI` est archivée — elle ne sert plus que de source à l'agrégation et à la règle des barres. Elles se vendent, s'expédient et se facturent, et c'est tout.
+
+  Les deux OF naissent de « **Générer les OF** », et non d'une route : à la confirmation, le lot n'existe pas encore, donc le besoin matière non plus, donc la nomenclature de l'affaire serait vide. **Chaque OF porte sa nomenclature** (`bom_id`) : corriger un KIT recale son OF, tant qu'il n'a pas démarré.
+
+  **On n'expédie pas une affaire non assemblée.** Les menuiseries étant non stockées, leur bon de livraison est prêt dès la confirmation : c'est un garde-fou, et non un stock, qui retient le départ tant que l'OF d'assemblage n'est pas terminé. L'Inventaire peut passer outre par « Expédier quand même ».
+
+  **Prix de revient** : en Chantier, les lignes de menuiseries ne portent aucun besoin — tout le coût passe par les OF de l'affaire, sinon la matière compterait deux fois.
+* Une **seule étiquette** par affaire Chantier : elle ouvre l'OF de débit, puis l'OF d'assemblage une fois le débit terminé.
+* Les affaires importées **avant** le 10/12/2026 gardent l'ancien modèle — un OF d'assemblage par menuiserie, avec absorption — tant qu'elles portent de tels ordres.
 
 ### 6.4 Traçabilité matière débit → assemblage
 

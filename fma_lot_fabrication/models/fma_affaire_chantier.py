@@ -151,17 +151,23 @@ class SaleOrder(models.Model):
             besoins = order._fma_besoins_affaire(debit, assemblage)
             # EN BLOC, PUIS UN SEUL RECALAGE. Reecrire trois nomenclatures
             # ligne a ligne marquerait les OF « nomenclature modifiee » a
-            # chaque passage ; le recalage se fait une fois, a la fin.
-            ordre = order.with_context(**{CTX_SYNC: True})
-            ordre._fma_ecrire_bom(
+            # chaque ligne, et les recalerait autant de fois : le contexte
+            # fma_sync_affaire_bulk suspend le recalage, qui se fait UNE
+            # fois ici, a la fin, sur les trois nomenclatures reunies.
+            ordre = order.with_context(**{CTX_SYNC: True,
+                                          "fma_sync_affaire_bulk": True})
+            boms = self.env["mrp.bom"]
+            boms |= ordre._fma_ecrire_bom(
                 debit, besoins["debit"], besoins["operations_debit"],
                 type_bom="normal")
-            ordre._fma_ecrire_bom(
+            boms |= ordre._fma_ecrire_bom(
                 assemblage, besoins["assemblage"], [], type_bom="phantom")
-            ordre._fma_ecrire_bom(
+            boms |= ordre._fma_ecrire_bom(
                 affaire, besoins["affaire"], besoins["operations_affaire"],
                 type_bom="normal")
             order._fma_ligne_de_devis(affaire)
+            if boms:
+                boms._fma_recaler_les_of()
         return True
 
     def action_fma_recalculer_affaire(self):
@@ -888,3 +894,161 @@ class MrpBomLine(models.Model):
                     lot.with_context(
                         **{CTX_SYNC: True})._fma_reprendre_du_kit_debit(bom)
         return resultat
+
+
+class MrpBom(models.Model):
+    _inherit = "mrp.bom"
+
+    # ------------------------------------------------------------------
+    # FMA-3 : corriger un KIT, c'est corriger son OF
+    # ------------------------------------------------------------------
+    def _set_outdated_bom_in_productions(self):
+        """Apres le marquage natif, RECALE vraiment les OF des kits.
+
+        CE QUE FAIT ODOO 19, et ou il s'arrete. Il cherche les OF en
+        brouillon ou confirmes dont ``bom_id`` est la nomenclature modifiee
+        et leur pose ``is_outdated_bom`` : un bandeau, et l'utilisateur doit
+        cliquer « Mettre a jour la nomenclature ». Personne ne clique. Pire,
+        IL NE VOIT PAS LE PHANTOM : la nomenclature du KIT Assemblage n'est
+        pas celle de l'OF d'assemblage — elle y est eclatee —, donc modifier
+        le KIT ne marque rien du tout.
+
+        Ici, sur les seules nomenclatures d'affaire (``fma_kit_affaire``),
+        on recale pour de bon : le natif ``action_update_bom()`` recalcule
+        composants et operations, puis on confirme les composants qu'il
+        vient de creer pour que leur approvisionnement parte.
+        """
+        resultat = super()._set_outdated_bom_in_productions()
+        if self.env.context.get("fma_sync_affaire_bulk"):
+            # La reecriture complete d'une affaire touche ses trois
+            # nomenclatures ligne a ligne : recaler a chaque ligne, c'est
+            # recalculer l'OF des dizaines de fois pour rien.
+            # _fma_sync_affaire_chantier() appelle le recalage UNE fois, a
+            # la fin.
+            return resultat
+        kits = self.filtered(lambda b: b.product_tmpl_id.fma_kit_affaire)
+        if kits:
+            kits._fma_recaler_les_of()
+        return resultat
+
+    def _fma_recaler_les_of(self):
+        """Recale les OF de ces nomenclatures de kit. Rend les OF touches."""
+        Production = self.env["mrp.production"]
+        touches = Production.browse()
+        for bom in self:
+            ordres = bom._fma_of_du_kit()
+            figes = ordres.filtered(lambda p: p._fma_of_fige())
+            for ordre in figes:
+                bom._fma_dire_of_fige(ordre)
+            for ordre in ordres - figes:
+                if bom._fma_recaler_un_of(ordre):
+                    touches |= ordre
+        return touches
+
+    def _fma_of_du_kit(self):
+        """Les OF en brouillon ou confirmes que cette nomenclature pilote.
+
+        DEUX CAS, et le second est celui qu'Odoo manque :
+
+        * l'OF dont ``bom_id`` EST cette nomenclature — le KIT Debit et le
+          produit de l'affaire ;
+        * pour un KIT ASSEMBLAGE (phantom), l'OF dont la nomenclature
+          CONTIENT ce kit en composant. Odoo l'eclate a la creation de l'OF,
+          si bien que l'OF ne garde aucun lien vers le kit : modifier le kit
+          ne marque donc rien, et l'OF continue avec les anciens composants.
+        """
+        self.ensure_one()
+        Production = self.env["mrp.production"]
+        vivants = [("state", "in", ("draft", "confirmed"))]
+        ordres = Production.search([("bom_id", "=", self.id)] + vivants)
+        if self.type == "phantom":
+            variantes = self.product_tmpl_id.product_variant_ids
+            parentes = self.env["mrp.bom.line"].search([
+                ("product_id", "in", variantes.ids)]).bom_id
+            if parentes:
+                ordres |= Production.search(
+                    [("bom_id", "in", parentes.ids)] + vivants)
+        return ordres
+
+    def _fma_recaler_un_of(self, ordre):
+        """Recale un OF sur sa nomenclature et dit ce qui a change."""
+        self.ensure_one()
+        avant = ordre._fma_photo_des_composants()
+        ordre.action_update_bom()
+        # LES COMPOSANTS AJOUTES NAISSENT EN BROUILLON. Tant qu'ils y
+        # restent, leur route MTO ne part pas : la barre ajoutee ne serait
+        # jamais achetee, et le besoin du lot ne la verrait pas.
+        neufs = ordre.move_raw_ids.filtered(lambda m: m.state == "draft")
+        if neufs:
+            neufs._action_confirm()
+        apres = ordre._fma_photo_des_composants()
+        changements = _fma_comparer(avant, apres)
+        if not changements:
+            return False
+        corps = _("Nomenclature « %(kit)s » modifiée, OF recalé :",
+                  kit=self.product_tmpl_id.display_name)
+        corps = "%s\n%s" % (corps, "\n".join(changements))
+        ordre.message_post(body=corps)
+        lot = ordre.lot_fabrication_id
+        if lot:
+            lot.message_post(body=_(
+                "%(of)s : %(corps)s", of=ordre.display_name, corps=corps))
+        return True
+
+    def _fma_dire_of_fige(self, ordre):
+        """Un OF demarre n'est JAMAIS retouche. On le dit, c'est tout.
+
+        Des pieces sont peut-etre deja coupees ou montees ; recalculer ses
+        composants effacerait ce que l'atelier a pointe. Le signaler est la
+        seule chose utile : quelqu'un doit decider.
+        """
+        self.ensure_one()
+        message = _(
+            "Nomenclature « %(kit)s » modifiée, mais l'OF %(of)s est démarré "
+            "— il n'a PAS été recalé. Vérifiez à la main ce qui doit "
+            "changer.",
+            kit=self.product_tmpl_id.display_name, of=ordre.display_name)
+        ordre.message_post(body=message)
+        if ordre.lot_fabrication_id:
+            ordre.lot_fabrication_id.message_post(body=message)
+
+
+class MrpProduction(models.Model):
+    _inherit = "mrp.production"
+
+    def _fma_of_fige(self):
+        """Vrai si cet OF a commence a vivre : du temps, ou de la matiere.
+
+        Le seul etat ne suffit pas : un OF « confirme » dont une operation
+        est deja pointee, ou dont un composant est deja consomme, a bel et
+        bien commence.
+        """
+        self.ensure_one()
+        if self.state not in ("draft", "confirmed"):
+            return True
+        if self.workorder_ids.time_ids:
+            return True
+        return bool(self.move_raw_ids.filtered("picked"))
+
+    def _fma_photo_des_composants(self):
+        """``{article: quantite}`` des composants vivants de l'OF."""
+        self.ensure_one()
+        photo = {}
+        for move in self.move_raw_ids:
+            if move.state == "cancel" or not move.product_id:
+                continue
+            photo[move.product_id] = photo.get(
+                move.product_id, 0.0) + move.product_uom_qty
+        return photo
+
+
+def _fma_comparer(avant, apres):
+    """Les lignes « article : avant -> apres », pour le fil."""
+    lignes = []
+    for article in sorted(set(avant) | set(apres),
+                          key=lambda a: a.display_name):
+        a, b = avant.get(article, 0.0), apres.get(article, 0.0)
+        if abs(a - b) < 1e-6:
+            continue
+        lignes.append("- %s : %s → %s" % (article.display_name, a, b))
+    return lignes

@@ -514,3 +514,114 @@ class TestAffaireChantierKits(TransactionCase):
         self.assertFalse(
             [m for m in messages if "sans nomenclature" in m],
             "les deux OF portent leur nomenclature")
+
+    # ------------------------------------------------------------------
+    # Les OF suivent la nomenclature de leur kit (FMA-3, 10/12/2026)
+    # ------------------------------------------------------------------
+    def _of(self, type_of):
+        return self.lot.production_ids.filtered(
+            lambda p: p.lot_production_type == type_of and p.state != "cancel")
+
+    def _consomme(self, ordre, article):
+        return sum(ordre.move_raw_ids.filtered(
+            lambda m: m.product_id == article and m.state != "cancel"
+        ).mapped("product_uom_qty"))
+
+    def test_60_ajouter_des_barres_au_kit_debit_recale_l_of(self):
+        """LE POINT DE TOUT FMA-3 : corriger le KIT corrige l'OF.
+
+        L'ancien OF de débit naissait sans nomenclature : on pouvait
+        corriger les barres tant qu'on voulait, il n'en savait rien.
+        """
+        self._generer()
+        debit = self._of("debit")
+        self.assertEqual(self._consomme(debit, self.profile), 3.0)
+
+        bom = self._bom(self._article("-DEB"))
+        ligne = bom.bom_line_ids.filtered(
+            lambda l: l.product_id == self.profile)
+        ligne.product_qty = 5.0
+
+        self.assertEqual(self._consomme(debit, self.profile), 5.0)
+
+    def test_61_les_composants_ajoutes_ne_restent_pas_en_brouillon(self):
+        """Sinon leur approvisionnement ne part jamais.
+
+        Un composant ajouté naît en brouillon ; tant qu'il y reste, sa route
+        MTO ne déclenche rien — la barre ajoutée ne serait jamais achetée.
+        """
+        self._generer()
+        debit = self._of("debit")
+        bom = self._bom(self._article("-DEB"))
+        bom.bom_line_ids.filtered(
+            lambda l: l.product_id == self.profile).product_qty = 5.0
+        self.assertFalse(
+            debit.move_raw_ids.filtered(lambda m: m.state == "draft"),
+            "aucun composant ne doit rester en brouillon")
+
+    def test_62_retirer_une_vis_du_kit_assemblage_recale_l_of(self):
+        """LE CAS QU'ODOO NE VOIT PAS.
+
+        Le KIT Assemblage est un phantom : Odoo l'éclate à la création de
+        l'OF, qui ne garde donc aucun lien vers lui. Le natif ne marque
+        rien, et l'OF continuerait avec les anciens composants.
+        """
+        self._generer()
+        assemblage = self._of("assemblage")
+        self.assertEqual(self._consomme(assemblage, self.vis), 8.0)
+
+        bom = self._bom(self._article("-ASM"))
+        bom.bom_line_ids.filtered(
+            lambda l: l.product_id == self.vis).product_qty = 7.0
+
+        self.assertEqual(self._consomme(assemblage, self.vis), 7.0)
+
+    def test_63_un_article_ajoute_au_kit_assemblage_entre_dans_l_of(self):
+        self._generer()
+        assemblage = self._of("assemblage")
+        joint = self.env["product.product"].create({
+            "name": "Joint TEST", "default_code": "TEST-JOINT",
+            "is_storable": True})
+        bom = self._bom(self._article("-ASM"))
+        bom.write({"bom_line_ids": [
+            (0, 0, {"product_id": joint.id, "product_qty": 4.0})]})
+        self.assertEqual(self._consomme(assemblage, joint), 4.0)
+
+    def test_64_un_of_demarre_n_est_jamais_recale(self):
+        """Des pièces sont peut-être déjà coupées : on signale, on ne touche
+        pas."""
+        self._generer()
+        debit = self._of("debit")
+        move = debit.move_raw_ids.filtered(
+            lambda m: m.product_id == self.profile)
+        move.picked = True
+        avant = len(debit.message_ids)
+
+        bom = self._bom(self._article("-DEB"))
+        bom.bom_line_ids.filtered(
+            lambda l: l.product_id == self.profile).product_qty = 9.0
+
+        self.assertEqual(self._consomme(debit, self.profile), 3.0,
+                         "un OF démarré ne bouge pas")
+        self.assertGreater(len(debit.message_ids), avant,
+                           "mais une note doit le dire")
+
+    def test_65_une_nomenclature_diffus_ne_recale_rien(self):
+        """Ce code ne doit jamais toucher au Diffus."""
+        self._generer()
+        debit = self._of("debit")
+        avant = self._consomme(debit, self.profile)
+        bom_menuiserie = self.commande._fma_bom_de(self.menuiseries[0])
+        bom_menuiserie.bom_line_ids[0].product_qty = 7.0
+        self.assertEqual(self._consomme(debit, self.profile), avant)
+
+    def test_66_la_synchro_complete_ne_recale_qu_une_fois(self):
+        """Le contexte fma_sync_affaire_bulk suspend le recalage ligne à
+        ligne : trois nomenclatures réécrites, un seul passage."""
+        self._generer()
+        debit = self._of("debit")
+        avant = len(debit.message_ids)
+        self.commande._fma_sync_affaire_chantier()
+        self.assertLessEqual(
+            len(debit.message_ids) - avant, 1,
+            "au plus une note, pas une par ligne réécrite")

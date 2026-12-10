@@ -297,7 +297,10 @@
     # comme sqlite_connector le fait deja.
     # 19.0.1.120.12 : Chantier : les menuiseries ne sont plus stockables, la ligne d'affaire ne se livre plus,
     # et « Generer les OF » cree les deux OF depuis les nomenclatures des kits.
-    "version": "19.0.1.120.12",
+    # 1.120.13 : Chantier — les OF de debit et d'assemblage SUIVENT la
+    # nomenclature de leur kit. Odoo marque « nomenclature modifiee » mais
+    # n'agit pas, et ne voit pas le phantom : on recale pour de bon.
+    "version": "19.0.1.120.13",
     "category": "Manufacturing",
     "summary": "Mise en lot des menuiseries : commerce (devis) -> production (OF debit + OF assemblage)",
     "description": """

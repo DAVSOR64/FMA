@@ -78,14 +78,30 @@ fil : il faut redéposer le fichier pour reprendre le repère.
 
 ## 4. Ce qui suit les barres : l'OF de débit et les achats
 
-L'OF de débit est créé **sans nomenclature** (`bom_id = False`) : ses
-composants sont recopiés du besoin matière à la génération. **Rien ne les
-resynchronise ensuite.** Une barre ajoutée au besoin matière après coup
-n'entre jamais dans l'ordre, et l'achat suit l'ordre, pas le besoin.
+**En Diffus**, l'OF de débit est créé **sans nomenclature**
+(`bom_id = False`) : ses composants sont recopiés du besoin matière à la
+génération. **Rien ne les resynchronise ensuite.** Une barre ajoutée au
+besoin matière après coup n'entre jamais dans l'ordre, et l'achat suit
+l'ordre, pas le besoin.
 
-Corriger un lot déjà généré se fait donc **à trois endroits** : le besoin
-matière, l'OF de débit, et la commande fournisseur (ou une commande
+Corriger un lot Diffus déjà généré se fait donc **à trois endroits** : le
+besoin matière, l'OF de débit, et la commande fournisseur (ou une commande
 complémentaire). C'est ce que le contrôle du chapitre suivant mesure.
+
+**En Chantier, depuis le 10/12/2026, ce n'est plus vrai.** L'OF de débit a
+une nomenclature — le **KIT Débit** `<commande>_AFF-DEB` — et il la suit :
+corriger les barres du KIT recale l'OF, qui confirme aussitôt les
+composants ajoutés pour que leur approvisionnement parte. Les deux sens
+sont tenus : écrire dans le besoin matière réécrit le KIT, écrire dans le
+KIT recopie les quantités dans le besoin matière.
+
+Deux limites demeurent, et elles valent pour les deux lignes :
+
+* **un OF démarré n'est jamais recalé** — des barres sont peut-être déjà
+  coupées. Il est signalé dans son fil et dans celui du lot, et c'est tout ;
+* **baisser une quantité ne réduit pas un achat déjà passé.** Odoo baisse le
+  besoin de l'OF ; la commande fournisseur, elle, reste. Le contrôle 4
+  (« les achats couvrent l'OF de débit ») montre alors l'écart.
 
 Un profilé **sans la route « Réapprovisionner sur commande »** ne part pas à
 l'achat : il est pris sur stock. Ce n'est pas un défaut — c'est ainsi qu'on
