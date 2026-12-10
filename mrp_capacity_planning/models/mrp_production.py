@@ -363,11 +363,33 @@ class MrpProduction(models.Model):
         _logger.info("TRACE WRITE PREPARE | WO %s (id=%s) | vals=%s", wo.name, wo.id, vals)
 
         if vals:
+            # bypass_duration_calculation : SANS LUI, LA FIN ECRITE EST JETEE.
+            #
+            # mrp.workorder.write() d'Odoo 19 contient ceci :
+            #
+            #     if 'duration_expected' not in values and not self.env.context.get(
+            #             'bypass_duration_calculation'):
+            #         if values.get('date_start') and values.get('date_finished'):
+            #             values['date_finished'] = workorder._calculate_date_finished(...)
+            #
+            # Ecrire le debut ET la fin dans le meme write fait donc remplacer
+            # notre fin par celle de plan_hours : la duree etalee sur le
+            # calendrier d'UNE ressource du poste, en sautant au passage les
+            # creneaux deja reserves par les autres ordres. Le cycle CH13
+            # posait 5 jours ouvres de montage pour A26-12-10714 ; la base en
+            # recevait 12, et la fenetre dependait du carnet des voisins.
+            #
+            # L'autre branche du meme bloc recalcule duration_expected depuis
+            # les dates : sans ce contexte, poser une fenetre de 5 jours
+            # ramenerait les 88 h du pricer aux 39 h que le calendrier ouvre.
+            # Le drapeau protege donc les DEUX grandeurs — la fenetre vient du
+            # cycle, la duree vient du pricer, et aucune ne recalcule l'autre.
             wo.with_context(
                 mail_notrack=True,
                 skip_macro_recalc=True,
                 skip_shift_chain=True,
                 allow_wo_clear=True,
+                bypass_duration_calculation=True,
             ).write(vals)
 
         self._debug_log_wo_db_state(wo, 'AFTER ORM WRITE')
@@ -917,7 +939,12 @@ class MrpProduction(models.Model):
         if vals:
             # skip_shift_chain : évite que le write WO déclenche _shift_workorders_after
             # skip_macro_recalc : évite un recalcul macro en boucle
-            wo.with_context(mail_notrack=True, skip_shift_chain=True, skip_macro_recalc=True).write(vals)
+            # bypass_duration_calculation : la fenetre posee ici est voulue,
+            # et Odoo la remplacerait par plan_hours
+            # (cf. _write_wo_schedule_debug).
+            wo.with_context(mail_notrack=True, skip_shift_chain=True,
+                            skip_macro_recalc=True,
+                            bypass_duration_calculation=True).write(vals)
 
 
     # ============================================================

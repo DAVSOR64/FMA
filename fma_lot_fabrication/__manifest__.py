@@ -300,7 +300,10 @@
     # 1.120.13 : Chantier — les OF de debit et d'assemblage SUIVENT la
     # nomenclature de leur kit. Odoo marque « nomenclature modifiee » mais
     # n'agit pas, et ne voit pas le phantom : on recale pour de bon.
-    "version": "19.0.1.120.13",
+    # 1.120.14 : le repli de datation des operations passe lui aussi par
+    # bypass_duration_calculation, sinon Odoo 19 jette la fin du cycle
+    # (cf. mrp_capacity_planning 1.1.2, qui porte le correctif principal).
+    "version": "19.0.1.120.14",
     "category": "Manufacturing",
     "summary": "Mise en lot des menuiseries : commerce (devis) -> production (OF debit + OF assemblage)",
     "description": """
