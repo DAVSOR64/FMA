@@ -244,7 +244,16 @@
     # supprime : il reparaitra d'un seul geste si l'atelier le redemande.
     # Le calcul qui ne servait qu'a lui est commente avec lui — inutile de
     # parcourir les casiers pour personne.
-    "version": "19.0.1.120.7",
+    # 1.120.8 : CONTROLE DES QUANTITES. Cinq mesures sur la chaine d'un lot
+    # — barres LOGIKAL, besoin matiere, OF de debit, achats, nombre d'OF —,
+    # parce qu'un maillon qui glisse ne se voyait nulle part : un OF de debit
+    # sorti a 10 barres pour un besoin de 12 se decouvrait a la scie. Le
+    # controle parle a la generation des OF, dans un onglet et un bandeau du
+    # lot, et chaque matin a 7 h ; il ne bloque QU'A la confirmation d'un bon
+    # de commande, seul instant ou l'argent part, et l'acheteur peut passer
+    # outre en l'assumant par ecrit. Aucun champ renomme ni supprime : les
+    # exports Power BI ne bougent pas.
+    "version": "19.0.1.120.8",
     "category": "Manufacturing",
     "summary": "Mise en lot des menuiseries : commerce (devis) -> production (OF debit + OF assemblage)",
     "description": """
@@ -312,6 +321,7 @@ Voir README.md pour le detail du parametrage.
         "security/ir.model.access.csv",
         "security/fma_lot_security.xml",
         "data/ir_sequence.xml",
+        "data/ir_cron.xml",
         "data/product_data.xml",
         "data/fma_atelier_ligne_data.xml",
         "views/fma_lot_fabrication_views.xml",

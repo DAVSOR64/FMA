@@ -9,9 +9,15 @@ un PO par lot, ou perdrait tous les lots sauf un.
 
 L'en-tete porte donc la liste des lots concernes, deduite de ses lignes.
 """
+import logging
 import re
 
-from odoo import api, fields, models
+from odoo import _, api, fields, models
+from odoo.exceptions import UserError
+
+from .fma_lot_controle import CODES_ACHAT
+
+_logger = logging.getLogger(__name__)
 
 # Jetons plausibles d'une reference de lot dans un champ "origin" libre.
 ORIGIN_TOKEN_RE = re.compile(r"[A-Za-z0-9_/\-]+")
@@ -205,6 +211,93 @@ class PurchaseOrder(models.Model):
             if valeur:
                 vals[nom] = valeur.id if hasattr(valeur, "id") else valeur
         return vals
+
+    # ------------------------------------------------------------------
+    # Controle des quantites, a l'instant ou l'argent part
+    # ------------------------------------------------------------------
+    fma_controle_quantites = fields.Text(
+        string="Écart de quantités",
+        compute="_compute_fma_controle_quantites",
+        help="Les écarts entre l'OF de débit des lots couverts et ce bon de "
+        "commande. Vide quand les achats suivent le débit.",
+    )
+
+    @api.depends("state", "order_line.product_qty", "order_line.product_id")
+    def _compute_fma_controle_quantites(self):
+        """NON STOCKE : il relit les OF et les besoins a chaque affichage.
+
+        Il ne regarde que les deux controles qui engagent de l'argent — l'OF
+        de debit contre le besoin matiere, et les achats contre l'OF — et
+        seulement tant que le bon n'est pas confirme : apres, l'ecart se
+        traite sur le lot, plus sur le bon.
+        """
+        for order in self:
+            ecarts = []
+            if order.state in ("draft", "sent"):
+                for lot in order.lot_fabrication_ids:
+                    if lot.state in ("done", "cancel"):
+                        continue
+                    try:
+                        detail = lot._controle_quantites(codes=CODES_ACHAT)
+                    except Exception:  # noqa: BLE001 — jamais au prix d'un ecran
+                        _logger.exception(
+                            "Controle des quantites du lot %s depuis le bon "
+                            "%s", lot.display_name, order.display_name)
+                        continue
+                    ecarts += ["%s : %s" % (lot.display_name, texte)
+                               for texte in detail]
+            order.fma_controle_quantites = "\n".join(ecarts) or False
+
+    def button_confirm(self):
+        """Confirme, SAUF si les quantites ne concordent pas.
+
+        C'est le seul point ou le controle bloque : une barre commandee en
+        trop se paye, une barre manquante arrete la scie, et apres la
+        confirmation le fournisseur est engage. L'acheteur peut passer outre
+        — un profile peut etre deja en stock, un ecart peut etre voulu — mais
+        la decision est alors ecrite dans le fil du bon ET dans celui du lot.
+        """
+        if not self.env.context.get("fma_ignorer_controle_quantites"):
+            for order in self:
+                ecarts = order.fma_controle_quantites
+                if not ecarts:
+                    continue
+                raise UserError(_(
+                    "Les quantités de ce bon de commande ne concordent pas "
+                    "avec le débit des lots qu'il couvre :\n\n%(ecarts)s\n\n"
+                    "Corrigez les quantités, ou utilisez « Confirmer malgré "
+                    "l'écart » si cet écart est voulu (profilés déjà en "
+                    "stock, commande complémentaire à venir).",
+                    ecarts="\n".join("- %s" % e
+                                     for e in ecarts.split("\n"))))
+        return super().button_confirm()
+
+    def action_confirmer_malgre_ecart(self):
+        """Confirme en assumant l'ecart, et le dit la ou on le cherchera.
+
+        La trace va DANS LES DEUX FILS : sur le bon, pour l'acheteur, et sur
+        chaque lot, pour l'atelier qui decouvrira la barre manquante.
+        """
+        for order in self:
+            ecarts = order.fma_controle_quantites
+            if ecarts:
+                corps = _(
+                    "<b>Bon confirmé malgré un écart de quantités</b>, par "
+                    "%(qui)s.<br/>%(liste)s",
+                    qui=self.env.user.display_name,
+                    liste="<br/>".join("- %s" % e
+                                       for e in ecarts.split("\n")))
+                order.message_post(body=corps)
+                for lot in order.lot_fabrication_ids:
+                    lot.message_post(body=_(
+                        "<b>Achat %(bon)s confirmé malgré un écart de "
+                        "quantités</b>, par %(qui)s.<br/>%(liste)s",
+                        bon=order.display_name,
+                        qui=self.env.user.display_name,
+                        liste="<br/>".join("- %s" % e
+                                           for e in ecarts.split("\n"))))
+        return self.with_context(
+            fma_ignorer_controle_quantites=True).button_confirm()
 
     def action_view_lot_fabrication(self):
         self.ensure_one()

@@ -7,6 +7,29 @@
         <field name="inherit_id" ref="purchase.purchase_order_form"/>
         <field name="arch" type="xml">
 
+            <!-- LE CONTROLE AVANT L'ENGAGEMENT. Le bouton de confirmation
+                 natif refuse desormais un bon dont les quantites ne suivent
+                 pas le debit du lot. Celui-ci permet de passer outre — un
+                 profile peut etre deja en stock —, et il est reserve a
+                 l'acheteur : la decision est ecrite dans les deux fils. -->
+            <xpath expr="//button[@name='button_confirm']" position="after">
+                <button name="action_confirmer_malgre_ecart" type="object"
+                        string="Confirmer malgré l'écart"
+                        class="btn-secondary"
+                        groups="purchase.group_purchase_manager"
+                        invisible="state not in ('draft', 'sent') or not fma_controle_quantites"
+                        confirm="Les quantités ne suivent pas le débit du lot. Confirmer quand même ? La décision sera inscrite dans le fil du bon et dans celui du lot."/>
+            </xpath>
+
+            <xpath expr="//sheet" position="before">
+                <div class="alert alert-warning m-0" role="alert"
+                     invisible="not fma_controle_quantites">
+                    <strong>Écart avec le débit du lot.</strong>
+                    <field name="fma_controle_quantites" widget="text"
+                           readonly="1" nolabel="1"/>
+                </div>
+            </xpath>
+
             <!-- Les lots couverts par ce bon de commande, en lecture seule :
                  ils se deduisent des lignes, ou vit le vrai rattachement. -->
             <xpath expr="//field[@name='partner_id']" position="after">

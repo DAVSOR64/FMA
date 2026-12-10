@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+    <!-- noupdate : une fois en place, l'heure et la fréquence appartiennent
+         à l'exploitation. Une mise à jour du module ne doit pas reprendre la
+         main sur un réglage décidé en production. -->
+    <data noupdate="1">
+
+        <!-- LE CONTROLE REPASSE CHAQUE MATIN, et pas seulement a la
+             generation des OF : un lot est modifie apres coup — une barre
+             ajoutee a la main, un achat annule, un OF scinde — et l'ecart
+             nait alors sans que personne ne clique sur rien.
+
+             7 h, avant l'atelier : l'activite est posee quand le magasin
+             prend son service, pas apres la premiere coupe. L'heure est en
+             UTC dans ce champ, soit 06:00 pour 7 h de Paris en hiver. -->
+        <record id="ir_cron_controle_quantites" model="ir.cron">
+            <field name="name">FMA : contrôle des quantités des lots</field>
+            <field name="model_id" ref="fma_lot_fabrication.model_fma_lot_fabrication"/>
+            <field name="state">code</field>
+            <field name="code">model._cron_controle_quantites()</field>
+            <field name="interval_number">1</field>
+            <field name="interval_type">days</field>
+            <field name="nextcall" eval="(DateTime.now() + timedelta(days=1)).strftime('%Y-%m-%d 06:00:00')"/>
+        </record>
+
+    </data>
+</odoo>
