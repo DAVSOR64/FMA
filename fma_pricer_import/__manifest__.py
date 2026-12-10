@@ -349,7 +349,14 @@
     # 1.60.21 : la lecture du fichier LOGIKAL saute un enregistrement dont
     # le fichier n'est pas une base SQLite (vide, absent du filestore) et
     # prend l'import precedent ; plus de trace d'erreur dans update.log.
-    "version": "19.0.1.60.21",
+    # 1.60.22 : LA MIGRATION 1.60.20 EST RETIREE. Elle relisait le fichier
+    # LOGIKAL de TOUS les lots vivants et gardait chaque devis parse dans un
+    # cache jamais vide : la memoire du worker y passait. Un worker tue ne
+    # laisse aucun traceback, d'ou un build rouge sans rien dans les logs.
+    # Le code de relecture reste (appele depuis un bouton, il ne lit qu'un
+    # lot a la fois, sans cache) ; seule la boucle de masse part. Elle sera
+    # reecrite bornee, et la reparation des barres passera par la.
+    "version": "19.0.1.60.22",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """
