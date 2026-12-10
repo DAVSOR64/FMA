@@ -290,7 +290,12 @@
     # mais ils comptent desormais une ligne « _AFF » a 0 € par affaire
     # Chantier — une mesure qui additionne les quantites pour compter les
     # menuiseries doit l'ecarter.
-    "version": "19.0.1.120.10",
+    # 1.120.11 : l'ecran article ancrait son marqueur de kit sur route_ids,
+    # qui n'appartient pas a la vue formulaire standard (c'est `stock` qui
+    # l'ajoute par son propre heritage). L'xpath ne trouvait rien : ParseError
+    # a la mise a jour du module, et le build tombait. Ancre sur categ_id,
+    # comme sqlite_connector le fait deja.
+    "version": "19.0.1.120.11",
     "category": "Manufacturing",
     "summary": "Mise en lot des menuiseries : commerce (devis) -> production (OF debit + OF assemblage)",
     "description": """
