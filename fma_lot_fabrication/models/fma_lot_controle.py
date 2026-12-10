@@ -340,12 +340,41 @@ class FmaLotFabrication(models.Model):
 
         attendu = self._assemblages_attendus()
         if attendu and len(assemblages) != attendu:
-            ecarts.append(("ordres", _(
-                "%(nb)s OF d'assemblage pour %(attendu)s menuiserie(s) du "
-                "lot.", nb=len(assemblages), attendu=attendu)))
+            if self._chantier():
+                # EN CHANTIER, « par menuiserie » ne veut rien dire :
+                # l'affaire se fabrique d'un bloc. Le message doit nommer la
+                # cause probable, sinon il envoie compter des menuiseries
+                # qu'aucun ordre ne porte.
+                ecarts.append(("ordres", _(
+                    "%(nb)s OF d'assemblage, alors que l'affaire se fabrique "
+                    "d'un bloc : un seul ordre est attendu (%(liste)s). Les "
+                    "autres sont probablement des ordres par menuiserie "
+                    "d'avant la bascule, que l'annulation a épargnés parce "
+                    "qu'ils avaient démarré.",
+                    nb=len(assemblages),
+                    liste=", ".join(sorted(assemblages.mapped("name"))))))
+            else:
+                ecarts.append(("ordres", _(
+                    "%(nb)s OF d'assemblage pour %(attendu)s menuiserie(s) "
+                    "du lot.", nb=len(assemblages), attendu=attendu)))
 
         # Les ordres qui vivent sur les lignes de la commande sans lot.
+        #
+        # UNE LIGNE DE COMMANDE PEUT SE PARTAGER ENTRE DEUX LOTS — 3
+        # menuiseries ici, 2 la. L'appro natif cree alors UN ordre pour les
+        # 5 a la confirmation, et c'est « Generer les OF » du lot qui le
+        # scinde et se l'attribue (_dispatch_productions_to_lots). Tant
+        # qu'une affectation attend encore son ordre, celui qui n'a pas de
+        # lot est NORMAL : il est a repartir, pas orphelin. Le signaler
+        # aurait allume le lot A pour les ordres a venir du lot B.
         lignes_vente = self.line_ids.sale_line_id
+        a_repartir = lignes_vente.filtered(
+            lambda l: l.lot_line_ids.filtered(
+                lambda a: a.product_qty > 0
+                and (not a.production_id
+                     or a.production_id.state == "cancel"))
+        ) if "lot_line_ids" in lignes_vente._fields else lignes_vente.browse()
+        lignes_vente = lignes_vente - a_repartir
         if lignes_vente and "sale_line_id" in Production._fields:
             orphelins = Production.search([
                 ("sale_line_id", "in", lignes_vente.ids),
@@ -364,12 +393,18 @@ class FmaLotFabrication(models.Model):
     def _assemblages_attendus(self):
         """Combien d'OF d'assemblage ce lot doit compter.
 
-        Zero quand la question n'a pas de sens : ligne Chantier, ou l'affaire
-        se fabrique d'un bloc et ou UN ordre couvre toutes les menuiseries.
+        UN SEUL EN CHANTIER : l'affaire est l'article fabrique, les
+        menuiseries en sortent en co-produits, et c'est l'OF d'affaire qui
+        les porte toutes. Les ordres par menuiserie des affaires importees
+        avant la bascule sont des doublons — et ceux qui ont demarre
+        survivent a l'annulation : les compter est precisement ce qu'on veut.
+
+        PAR MENUISERIE EN DIFFUS, et par exemplaire des que l'article est
+        suivi au numero de serie : une ligne de deux donne deux ordres. Un
+        habillage, non suivi, garde un ordre entier.
         """
         self.ensure_one()
-        if (self._fields.get("fma_ligne_production")
-                and self.fma_ligne_production == "chantier"):
+        if self._chantier():
             return 1
         attendu = 0
         for ligne in self.line_ids:
@@ -386,6 +421,16 @@ class FmaLotFabrication(models.Model):
     # ------------------------------------------------------------------
     # Outils
     # ------------------------------------------------------------------
+    def _chantier(self):
+        """Ce lot appartient-il a la ligne Chantier ?
+
+        Le champ vient de la ligne Chantier et n'existe pas sur toutes les
+        lignees du depot : on le lit par _fields, jamais en dur.
+        """
+        self.ensure_one()
+        return bool(self._fields.get("fma_ligne_production")) and (
+            self.fma_ligne_production == "chantier")
+
     @api.model
     def _quantite_article(self, quantite, unite, article):
         """Ramene une quantite a l'unite de l'article.

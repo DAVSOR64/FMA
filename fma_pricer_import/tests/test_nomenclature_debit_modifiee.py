@@ -507,3 +507,72 @@ class TestBarreEntamee(AjustementCommon, TransactionCase):
         self.assertFalse(rapport)
         self.assertFalse(refus)
         self.assertEqual(self._barres(), 3.0)
+
+
+@tagged("post_install", "-at_install")
+class TestLogikalDit12OdooMet12(AjustementCommon, TransactionCase):
+    """L'ESSAI EN PROD DU 10/12/2026 SUR A26-03-01194/1.
+
+    Les OF supprimes, la commande reconfirmee, les OF regeneres : toujours
+    10 barres de TGY1202 pour 12 au plan de coupe. Le besoin matiere avait
+    ete recalcule a 10 le 09/12, et l'ajustement, voyant une nomenclature
+    intacte, PASSAIT SON TOUR — il laissait la quantite du moment au lieu de
+    remettre celle de LOGIKAL.
+
+    Regle de david : si LOGIKAL dit 12, Odoo met 12.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._preparer(barres=12.0, metres_logikal=64.0,
+                      metres_nomenclature=64.03)
+
+    def _abimer(self, barres=10.0):
+        """L'etat laisse par le recalcul du 09/12 : 10 barres, base a 12."""
+        self._ligne_matiere(self.profile).write({
+            "product_qty": barres, "debit_length": 64.03})
+
+    def test_00_nomenclature_intacte_remet_les_barres_logikal(self):
+        self._abimer()
+        rapport, _refus = self._ajuster()
+        self.assertEqual(self._barres(), 12.0)
+        self.assertAlmostEqual(
+            self._ligne_matiere(self.profile).debit_length, 64.0, places=3)
+        self.assertTrue(any("LOGIKAL" in r and "10" in r for r in rapport))
+
+    def test_01_le_temoin_intact_n_est_pas_touche(self):
+        self._abimer()
+        self._ajuster()
+        self.assertEqual(self._ligne_matiere(self.temoin).product_qty, 1.0)
+
+    def test_02_sans_repere_la_base_est_quand_meme_remise(self):
+        self._abimer()
+        self._ligne_matiere(self.profile).bom_debit_length_import = 0.0
+        self._ajuster()
+        self.assertEqual(self._barres(), 12.0)
+
+    def test_03_nomenclature_illisible_garde_la_base(self):
+        """Une nomenclature qui ne dit rien laisse le plan de coupe."""
+        self._abimer()
+        self.bom.bom_line_ids.unlink()
+        self._ajuster()
+        self.assertEqual(self._barres(), 12.0)
+
+    def test_04_un_vrai_ecart_part_de_la_base_et_non_du_chiffre_faux(self):
+        """+2 m sur la nomenclature : 12 + 1 = 13, et non 10 + 1."""
+        self._abimer()
+        self._nomenclature(66.03)
+        self._ajuster()
+        self.assertEqual(self._barres(), 13.0)
+
+    def test_05_relance_deux_fois_meme_resultat(self):
+        self._abimer()
+        self._ajuster()
+        rapport, _refus = self._ajuster()
+        self.assertFalse(rapport)
+        self.assertEqual(self._barres(), 12.0)
+
+    def test_10_aligner_sans_of_de_debit_refuse(self):
+        with self.assertRaises(UserError):
+            self.lot.action_aligner_of_debit()

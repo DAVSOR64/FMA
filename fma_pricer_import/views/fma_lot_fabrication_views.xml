@@ -36,6 +36,18 @@
                     lot vivant, pas encore d'OF de debit.
                 -->
                 <field name="of_debit_actif" invisible="1"/>
+                <!-- LOGIKAL dit 12, Odoo met 12 : pour un OF de debit sorti avec
+                     moins de barres que le plan de coupe (lots recalcules du
+                     02 au 09/12/2026). Il complete l'OF de la difference et
+                     l'approvisionnement suit. -->
+                <field name="of_debit_sous_logikal" invisible="1"/>
+                <button name="action_aligner_of_debit"
+                        type="object" class="btn-primary"
+                        string="Remettre l'OF de débit au niveau LOGIKAL"
+                        groups="mrp.group_mrp_user"
+                        invisible="not of_debit_sous_logikal or state in ('done', 'cancel')"
+                        confirm="L'OF de débit va recevoir les barres manquantes par rapport au plan de coupe LOGIKAL, et leur approvisionnement partira. Continuer ?"
+                        help="Ajoute à l'OF de débit les barres qui manquent par rapport au plan de coupe LOGIKAL. Refusé si le débit a démarré."/>
                 <button name="action_comparer_nomenclatures_debit"
                         type="object" class="btn-primary"
                         string="Comparer aux nomenclatures de débit"

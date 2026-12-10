@@ -332,7 +332,15 @@
     # la generation fera — barres LOGIKAL, ecart, barres apres ajustement —
     # et n'ecrit plus rien. L'ajustement, lui, tourne a « Generer les OF ».
     # cf. docs/pilotage/regle-barres-lot.md
-    "version": "19.0.1.60.18",
+    # 1.60.19 : LOGIKAL DIT 12, ODOO MET 12. Une nomenclature de debit
+    # intacte ne laissait plus la quantite du moment : elle remet la base
+    # LOGIKAL. Essai en prod du 10/12 sur A26-03-01194/1 : OF supprimes et
+    # regeneres, toujours 10 barres de TGY1202 pour 12 — le besoin avait ete
+    # recalcule a 10 le 09/12, et la 1.60.18 avait pris ce 10 pour base sur
+    # les lots dont l'OF de debit etait sorti. La migration 1.60.19 remet la
+    # base depuis le fil de TOUS les lots recalcules, et le bouton « Remettre
+    # l'OF de débit au niveau LOGIKAL » complete un OF deja sorti.
+    "version": "19.0.1.60.19",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """
