@@ -94,9 +94,18 @@ SAUT = re.compile(r"(?i)<br\s*/?>")
 
 def _lignes_du_corps(corps):
     """Les lignes de texte d'un message HTML, balises retirees."""
-    texte = SAUT.sub("\n", corps or "")
+    # ODOO ECHAPPE UN CORPS POSTE EN str : « <b> » y est stocke
+    # « &lt;b&gt; », et les sauts de ligne avec. On desechappe donc D'ABORD,
+    # jusqu'a ce que plus rien ne change, et on coupe ensuite — sinon tout le
+    # rapport tient sur une seule ligne et aucun motif ne s'y reconnait.
+    texte = corps or ""
+    for _tour in range(3):
+        clair = html.unescape(texte)
+        if clair == texte:
+            break
+        texte = clair
+    texte = SAUT.sub("\n", texte)
     texte = BALISE.sub("\n", texte)
-    texte = html.unescape(texte)
     return [ligne.strip() for ligne in texte.split("\n") if ligne.strip()]
 
 

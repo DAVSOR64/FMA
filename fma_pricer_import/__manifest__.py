@@ -407,7 +407,13 @@
     # les lots dont l'OF de debit etait sorti. La migration 1.60.19 remet la
     # base depuis le fil de TOUS les lots recalcules, et le bouton « Remettre
     # l'OF de débit au niveau LOGIKAL » complete un OF deja sorti.
-    "version": "19.0.1.65.2",
+    # 1.65.3 (= 1.60.20 sur main) : LA BASE EST RELUE DANS LE FICHIER LOGIKAL, avant chaque
+    # generation et par la migration. La 1.60.19 relisait le fil des lots,
+    # mais Odoo y avait ECHAPPE le HTML des rapports : aucun article n'etait
+    # reconnu, rien n'etait remis (A26-03-01194/1 toujours a 10 pour 12). Le
+    # fichier, lui, est ce que LOGIKAL a calcule. Les rapports sont desormais
+    # postes en HTML (Markup).
+    "version": "19.0.1.65.3",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """
