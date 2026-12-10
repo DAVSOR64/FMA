@@ -439,7 +439,14 @@
     #
     # Le besoin matiere pousse le KIT Debit a chaque ecriture — l'import, et
     # l'ajustement des barres a « Generer les OF ».
-    "version": "19.0.1.65.5",
+    # 1.65.6 : LA MIGRATION 1.65.3 EST RETIREE. Elle relisait le fichier
+    # LOGIKAL de TOUS les lots vivants et gardait chaque devis parse dans un
+    # cache jamais vide : la memoire du worker y passait, et un worker tue ne
+    # laisse aucun traceback — d'ou des builds rouges sans trace depuis le
+    # 10/12. Le code de relecture reste (il ne lit qu'un lot a la fois) ;
+    # la migration sera reecrite bornee, fichier par fichier, une fois le
+    # build vert.
+    "version": "19.0.1.65.6",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """
