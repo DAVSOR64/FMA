@@ -104,7 +104,14 @@ class ControleCommon:
                 "lot_sale_line_id": self.ligne_vente.id,
                 "lot_production_type": "assemblage",
             })
-        return self.env["mrp.production"].create(vals)
+        ordre = self.env["mrp.production"].create(vals)
+        if lot:
+            # L'AFFECTATION PORTE SON ORDRE, comme apres la generation : sans
+            # cela, la ligne de commande passerait pour « encore a repartir »
+            # et le controle se tairait sur les orphelins. C'est ce que fait
+            # _assign_production_to_lots.
+            self.lot.line_ids[0].production_id = ordre
+        return ordre
 
     def _achat(self, barres):
         """Un bon de commande fournisseur rattache au lot."""
@@ -184,6 +191,46 @@ class TestControleQuantites(ControleCommon, TransactionCase):
         self.assertEqual(len(ecarts), 1, "\n".join(ecarts))
         self.assertIn(orphelin.name, ecarts[0])
         self.assertIn("aucun lot", ecarts[0])
+
+    def test_23_un_of_encore_a_repartir_n_est_pas_un_orphelin(self):
+        """UNE LIGNE DE COMMANDE PARTAGEE ENTRE DEUX LOTS.
+
+        L'appro natif cree UN ordre pour les deux menuiseries a la
+        confirmation ; c'est « Generer les OF » du lot qui le scinde et se
+        l'attribue. Tant que l'affectation de l'autre lot attend son ordre,
+        celui qui n'a pas de lot est a repartir, pas orphelin — sinon le lot
+        A s'allumait pour les ordres a venir du lot B.
+        """
+        Lot = self.env["fma.lot.fabrication"]
+        commande = self.env["sale.order"].create({
+            "partner_id": self.commande.partner_id.id,
+            "order_line": [(0, 0, {
+                "product_id": self.menuiserie.id, "product_uom_qty": 2.0})],
+        })
+        ligne = commande.order_line[0]
+        lots = Lot.create([{
+            "line_ids": [(0, 0, {
+                "sale_line_id": ligne.id,
+                "product_qty": 1.0,
+                "product_debit_id": self.ensemble.id,
+            })],
+            "material_line_ids": [(0, 0, {
+                "product_id": self.profile.id,
+                "product_qty": self.BARRES,
+                "product_uom_id": self.metre.id,
+            })],
+        } for _ in range(2)])
+
+        # Le lot A est genere : son debit, son assemblage, ses barres.
+        self.lot = lots[0]
+        self.ligne_vente = ligne
+        self._chaine_saine()
+        # L'ordre natif des 2 menuiseries, pas encore scinde.
+        self._of_assemblage(lot=False)
+        self.assertEqual(
+            self._controler(), [],
+            "Un ordre encore à répartir n'est pas un orphelin : "
+            "l'affectation du second lot attend le sien.")
 
     def test_21_deux_of_de_debit_sont_signales(self):
         """Deux debits vivants consommeraient la matiere deux fois."""
