@@ -7,12 +7,16 @@
         <field name="inherit_id" ref="product.product_template_form_view"/>
         <field name="arch" type="xml">
 
-            <!-- Dans l'onglet Inventaire, a cote de ce qui decide des
-                 ordres : c'est ce marqueur qui dit a Odoo quelle
-                 nomenclature suivre et quel ordre recaler. En lecture
-                 seule — il est pose par l'import, et le changer a la main
-                 ferait recaler le mauvais ordre. -->
-            <xpath expr="//field[@name='route_ids']" position="after">
+            <!-- ANCRE SUR categ_id, ET SURTOUT PAS SUR route_ids.
+                 route_ids n'appartient pas a cette vue : c'est `stock` qui
+                 l'ajoute par son propre heritage, et un xpath qui le vise
+                 depuis ici ne trouve rien — ParseError a l'installation,
+                 build rouge. C'est l'ancre que sqlite_connector emploie
+                 deja pour ses propres champs d'article.
+
+                 En lecture seule : le marqueur est pose par l'import, et le
+                 changer a la main ferait recaler le mauvais ordre. -->
+            <xpath expr="//field[@name='categ_id']" position="after">
                 <field name="fma_kit_affaire" readonly="1"
                        invisible="not fma_kit_affaire"/>
             </xpath>
@@ -25,12 +29,13 @@
         <field name="model">product.template</field>
         <field name="inherit_id" ref="product.product_template_search_view"/>
         <field name="arch" type="xml">
-            <xpath expr="//search" position="inside">
+            <search position="inside">
+                <separator/>
                 <field name="fma_kit_affaire"/>
                 <filter name="fma_affaire_chantier"
                         string="Articles d'affaire Chantier"
                         domain="[('fma_kit_affaire', '!=', False)]"/>
-            </xpath>
+            </search>
         </field>
     </record>
 
