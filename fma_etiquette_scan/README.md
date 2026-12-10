@@ -8,10 +8,19 @@ celui du casier que le magasin garnit.
 Tout le module tient dans une phrase : **une étiquette = une menuiserie = un
 numéro de série = un ordre de fabrication**.
 
-**Sauf en ligne Chantier**, où l'affaire se fabrique d'un bloc : deux ordres
-— un débit, un assemblage — donc **deux étiquettes par affaire**, au numéro
-de l'ordre, et non une par menuiserie. Les menuiseries y sortent en
-co-produits de l'OF d'affaire, sans numéro de série ni casier à elles.
+**Sauf en ligne Chantier**, où l'affaire se fabrique d'un bloc : **une
+seule étiquette par affaire** (décision du 10/12/2026), et non une par
+menuiserie ni une par ordre.
+
+Son repère est « AFFAIRE », sa désignation le produit de l'affaire, et elle
+porte les **deux numéros d'OF**, débit puis assemblage. Son **code-barres
+est le nom du lot**, pas un numéro d'ordre : c'est ce qui permet de scanner
+la même étiquette deux fois. Le poste décide alors quoi ouvrir — l'OF de
+débit tant qu'il n'est ni terminé ni annulé, l'OF d'assemblage ensuite.
+
+Les menuiseries d'une affaire Chantier n'ont ni numéro de série, ni casier,
+ni étiquette : elles ne sont plus fabriquées du tout, seulement vendues et
+expédiées.
 
 ## Ce que le module apporte
 

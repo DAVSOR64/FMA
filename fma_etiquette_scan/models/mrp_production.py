@@ -124,17 +124,99 @@ class MrpProduction(models.Model):
             mo.id,
         ))
 
+    def _fma_etiquette_affaire(self, lot):
+        """L'unique etiquette d'une affaire Chantier.
+
+        Son code-barres est LE NOM DU LOT, et non un numero d'ordre : c'est
+        ce qui permet de la scanner deux fois, a la scie puis au montage,
+        sans savoir lequel des deux ordres est concerne. Le poste de scan
+        tranche (stock_lot._fma_trouver).
+        """
+        ordres = lot.production_ids.filtered(lambda p: p.state != "cancel")
+        debit = ordres.filtered(lambda p: p.lot_production_type == "debit")[:1]
+        assemblage = ordres.filtered("fma_of_affaire")[:1]
+        if not assemblage:
+            assemblage = ordres.filtered(
+                lambda p: p.lot_production_type == "assemblage")[:1]
+        porteur = assemblage or debit or self[:1]
+
+        Serie = self.env["stock.lot"]
+        commande = porteur._fma_commande_etiquette()
+        projet_rec = porteur._fma_projet_etiquette(commande)
+        projet = projet_rec.display_name or ""
+        produit = assemblage.product_id or porteur.product_id
+
+        numeros = [o.name for o in (debit | assemblage).sorted(
+            lambda o: 0 if o.lot_production_type == "debit" else 1) if o.name]
+
+        return {
+            "serie": lot.name or "",
+            "casier": "",
+            "exemplaire": "",
+            "affaire_ligne": fma_entete_affaire(
+                commande.name or porteur.origin or "", projet),
+            "lot_court": fma_lot_court(
+                lot.display_name or "", commande.name or ""),
+            # NI « DEBIT » NI « ASSEMBLAGE » : l'etiquette couvre les deux.
+            "repere": _("AFFAIRE"),
+            # La complexite de TOUTE l'affaire — « A*2 B*1 » —, lue sur
+            # l'ordre d'assemblage : elle est la seule etiquette, elle doit
+            # la porter.
+            "complexite": fma_complexite_courte(
+                assemblage.x_studio_niveau_de_complexite
+                if (assemblage
+                    and "x_studio_niveau_de_complexite" in assemblage._fields)
+                else ""),
+            "designation": (produit.display_name or "")[:90],
+            "dimensions": "",
+            "affaire": (
+                commande.x_studio_ref_affaire
+                if commande and "x_studio_ref_affaire" in commande._fields
+                else "") or "",
+            "commande": commande.name or porteur.origin or "",
+            "client": commande.partner_id.display_name or "",
+            "chantier": projet,
+            "lot": lot.display_name or "",
+            # Les deux numeros, debit puis assemblage : l'atelier voit d'un
+            # coup d'oeil ou en est l'affaire.
+            "of": " / ".join(numeros),
+            "societe": (porteur.company_id or lot.company_id).name,
+            "barcode_src": Serie._fma_image(
+                "Code128", lot.name or "", width=900, height=140, quiet=1),
+            "serie_qr_src": "",
+        }
+
     def _fma_etiquettes(self):
-        """Une etiquette par menuiserie — ou par ORDRE en ligne Chantier.
+        """Une etiquette par menuiserie — ou UNE SEULE pour une affaire Chantier.
 
         Un ordre sans numero de serie — article non suivi, OF de debit, OF
         d'affaire — recoit une etiquette a son propre numero : le poste de
         scan sait aussi le lire.
         """
         etiquettes = []
+        vus = self.env["fma.lot.fabrication"].browse()
         for ordre in self._fma_ordre_etiquettes():
             if ordre.state == "cancel":
                 continue
+
+            # LIGNE CHANTIER : UNE SEULE ETIQUETTE POUR TOUTE L'AFFAIRE
+            # (decision de david, 10/12/2026). L'affaire se declare d'un
+            # bloc : on scanne la meme etiquette a la scie, puis au montage.
+            # Deux etiquettes — « DEBIT » et « ASSEMBLAGE » — obligeaient a
+            # choisir la bonne sur le casier, pour rien.
+            #
+            # Elle sort quel que soit le jeu d'ordres recu : debit seul,
+            # assemblage seul ou les deux. Le code-barres porte le NOM DU
+            # LOT, pas un numero d'ordre, et c'est stock_lot._fma_trouver()
+            # qui decide ensuite quel ordre ouvrir.
+            lot = ordre.lot_fabrication_id
+            if lot and lot.fma_ligne_production == "chantier":
+                if lot in vus:
+                    continue
+                vus |= lot
+                etiquettes.append(self._fma_etiquette_affaire(lot))
+                continue
+
             # LIGNE CHANTIER : DEUX ETIQUETTES POUR L'AFFAIRE, pas une par
             # menuiserie. L'affaire se declare d'un bloc — un OF de debit,
             # un OF d'assemblage —, et l'OF d'affaire tombe donc dans le cas

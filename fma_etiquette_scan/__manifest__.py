@@ -23,7 +23,10 @@
     # plus, et le numero d'ordre tranchait alors — celui du debit est le plus
     # recent des deux, puisque le MTO cree l'assemblage a la confirmation de
     # la commande. L'assemblage sortait premier.
-    "version": "19.0.1.8.0",
+    # 1.8.1 : Chantier — UNE SEULE etiquette par affaire, au nom du lot.
+    # Deux etiquettes obligeaient a choisir la bonne sur le casier : on
+    # scanne desormais la meme a la scie, puis au montage.
+    "version": "19.0.1.8.1",
     "category": "Manufacturing",
     "summary": "Une etiquette par menuiserie : declaration de fabrication au "
                "scan, localisation et SAV au numero de serie",
