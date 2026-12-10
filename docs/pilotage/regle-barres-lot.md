@@ -52,6 +52,7 @@ nombre de barres.
 
 | Geste du métier | Ce que fait le lot |
 |---|---|
+| La nomenclature **n'a pas bougé** | les barres LOGIKAL, **remises si la ligne s'en est écartée** (10/12/2026 : LOGIKAL dit 12, Odoo met 12) |
 | La nomenclature **monte** | `barres LOGIKAL + arrondi supérieur(écart / longueur de barre)` |
 | La nomenclature **baisse** | les barres entières libérées sortent, **jamais en dessous** de `arrondi supérieur(mètres restants / longueur)` |
 | Un profilé **apparaît** dans la nomenclature | une ligne est créée, au quotient : `arrondi supérieur(mètres / longueur)` |
@@ -141,3 +142,18 @@ Sur `fma.lot.material.line` (`fma_pricer_import`) :
 
 Les trois premiers sont des **repères figés**. Aucun champ n'a été renommé ni
 supprimé pour les ajouter : les exports Power BI ne bougent pas.
+
+## Complément du 10/12/2026 : LOGIKAL dit 12, Odoo met 12
+
+Un écart nul ne veut pas dire « on ne touche à rien », il veut dire « on remet
+la base ». Sur A26-03-01194/1, le besoin matière recalculé à 10 le 09/12 est
+resté à 10 après suppression et régénération des OF, parce que l'ajustement
+passait son tour sur une nomenclature intacte. Désormais :
+
+- nomenclature intacte, nomenclature illisible ou repère absent : la ligne
+  revient aux barres LOGIKAL (`pricer_qty`) ;
+- la migration 1.60.19 remet la base depuis le fil de tous les lots
+  recalculés du 02 au 09/12, OF de débit sorti ou non ;
+- un OF de débit déjà sorti avec moins de barres que LOGIKAL se complète avec
+  le bouton « Remettre l'OF de débit au niveau LOGIKAL » (refusé si le débit
+  a démarré). Il ne retire jamais rien.

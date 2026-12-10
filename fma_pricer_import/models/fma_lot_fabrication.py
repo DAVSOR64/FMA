@@ -3,6 +3,8 @@
 import math
 from datetime import timedelta
 
+from markupsafe import Markup
+
 from odoo import _, api, fields, models
 from odoo.exceptions import UserError
 
@@ -260,6 +262,121 @@ class FmaLotFabrication(models.Model):
         """
         for lot in self:
             lot.of_debit_actif = bool(lot._of_debit_actif())
+
+    of_debit_sous_logikal = fields.Boolean(
+        string="OF de débit sous LOGIKAL",
+        compute="_compute_of_debit_sous_logikal",
+        help="L'OF de débit vivant consomme moins de barres que le plan de "
+        "coupe LOGIKAL pour au moins un profilé.",
+    )
+
+    @api.depends("production_ids.state",
+                 "production_ids.move_raw_ids.product_uom_qty",
+                 "material_line_ids.pricer_qty")
+    def _compute_of_debit_sous_logikal(self):
+        """Non stocke : pour la vue seulement, comme of_debit_actif."""
+        for lot in self:
+            debit = lot._of_debit_actif()
+            lot.of_debit_sous_logikal = bool(debit) and any(
+                ligne.pricer_qty
+                and lot._barres_dans_of(debit, ligne) + 1e-6 < ligne.pricer_qty
+                for ligne in lot.material_line_ids)
+
+    def _barres_dans_of(self, production, ligne):
+        """Ce que l'OF consomme de l'article de la ligne, dans son unite."""
+        total = 0.0
+        for move in production.move_raw_ids.filtered(
+                lambda m: m.product_id == ligne.product_id
+                and m.state != "cancel"):
+            total += move.product_uom._compute_quantity(
+                move.product_uom_qty, ligne.product_uom_id, round=False)
+        return total
+
+    def action_aligner_of_debit(self):
+        """Remet l'OF de debit vivant au niveau du plan de coupe LOGIKAL.
+
+        POUR LES LOTS DONT L'OF EST SORTI AVEC DES BARRES EN MOINS. Du 02 au
+        09/12/2026, la reprise des nomenclatures a recalcule le besoin
+        matiere au quotient ; les OF generes alors consomment ce chiffre
+        (A26-03-01194/1 : 10 barres de TGY1202 pour 12). La migration
+        1.60.19 a remis la base LOGIKAL sans toucher a ces OF : c'est ici
+        qu'un humain decide de les completer.
+
+        CE QUE LE BOUTON FAIT. Il recalcule le besoin matiere par la regle
+        du lot — base LOGIKAL, plus l'ecart reel des nomenclatures —, puis
+        ajoute a l'OF, pour chaque profile, un composant pour la DIFFERENCE.
+        C'est le chemin d'un composant ajoute a la main dans l'onglet
+        Composants : Odoo le confirme et lance son approvisionnement (MTO),
+        et _apres_ajout_composant le range dans la sortie du lot. Une
+        commande fournisseur deja confirmee n'est pas modifiee par Odoo : la
+        difference part dans une nouvelle demande de prix.
+
+        IL NE RETIRE RIEN. Une barre en trop se voit au magasin ; retirer
+        d'un OF deja lance pourrait defaire un achat parti.
+
+        IL REFUSE UN OF DEMARRE : des barres sont peut-etre deja coupees,
+        et seul l'atelier sait ce qui manque vraiment.
+
+        Toute modification de cette regle passe d'abord par
+        docs/pilotage/regle-barres-lot.md et par les tests des cas reels.
+        """
+        self.ensure_one()
+        debit = self._of_debit_actif()
+        if not debit:
+            raise UserError(_(
+                "Le lot %s n'a pas d'OF de débit vivant : « Générer les OF » "
+                "reprend directement les barres LOGIKAL.", self.display_name))
+
+        besoin, refus = self._besoin_des_nomenclatures_debit()
+        rapport, refus_plan = self._appliquer_besoin_nomenclatures(
+            besoin, mesurable=not refus)
+
+        manques = []
+        for ligne in self.material_line_ids:
+            dans_of = self._barres_dans_of(debit, ligne)
+            if ligne.product_qty > dans_of + 1e-6:
+                manques.append((ligne, dans_of, ligne.product_qty - dans_of))
+        if not manques:
+            if rapport or refus or refus_plan:
+                self._rendre_compte_reprise(rapport, refus + refus_plan)
+            raise UserError(_(
+                "L'OF de débit %s consomme déjà toutes les barres du besoin "
+                "matière : rien à ajouter.", debit.display_name))
+
+        demarre = debit.workorder_ids.filtered(
+            lambda w: w.state in ("progress", "done")) or \
+            debit.move_raw_ids.filtered(
+                lambda m: m.state == "done" or m.picked)
+        if demarre:
+            raise UserError(_(
+                "L'OF de débit %(of)s a démarré : des barres sont peut-être "
+                "déjà coupées. Complétez à la main, avec l'atelier :\n%(liste)s",
+                of=debit.display_name,
+                liste="\n".join(
+                    "- %s : %s dans l'OF, %s attendues"
+                    % (l.product_id.display_name, d, l.product_qty)
+                    for l, d, _x in manques)))
+
+        debit.write({"move_raw_ids": [
+            (0, 0, debit._lot_move_vals(
+                ligne.product_id, manque, ligne.product_uom_id))
+            for ligne, _d, manque in manques]})
+
+        lignes = "".join(
+            "<tr><td>%s</td><td class='text-end'>%s</td>"
+            "<td class='text-end'><b>%s</b></td></tr>" % (
+                ligne.product_id.display_name, dans_of, ligne.product_qty)
+            for ligne, dans_of, _m in manques)
+        corps = _(
+            "<b>OF de débit remis au niveau LOGIKAL</b><br/>La différence "
+            "part en approvisionnement. Une commande fournisseur déjà "
+            "confirmée n'est pas modifiée : vérifiez la nouvelle demande de "
+            "prix.<table class='table table-sm'><thead><tr><th>Article</th>"
+            "<th class='text-end'>Avant</th><th class='text-end'>Après</th>"
+            "</tr></thead><tbody>%s</tbody></table>", lignes)
+        self.message_post(body=Markup(corps))
+        debit.message_post(body=Markup(corps))
+        return True
 
     def action_comparer_nomenclatures_debit(self):
         """Montre ce que la generation ferait du besoin matiere. N'ECRIT RIEN.
@@ -556,9 +673,25 @@ class FmaLotFabrication(models.Model):
                         "été pris sur cette ligne. Rien n'a été ajusté — "
                         "redéposez le fichier du lot pour le reprendre.",
                         article=profile.display_name))
+                    # Sans repere, pas d'ajustement — mais la base LOGIKAL,
+                    # elle, est connue : on la remet si la ligne s'en est
+                    # ecartee.
+                    retabli = self._etape_retablir_logikal(ligne)
+                    if retabli:
+                        plan.append(retabli)
                     continue
                 ecart = metres - ligne.bom_debit_length_import
                 if abs(ecart) < self.SEUIL_ECART_METRE:
+                    # LOGIKAL DIT 12, ODOO MET 12. La nomenclature n'a pas
+                    # bouge depuis l'import : le besoin matiere est le plan
+                    # de coupe, et rien d'autre. On ne laisse donc pas la
+                    # quantite du moment — elle a pu etre recalculee a tort
+                    # (02-09/12/2026 : A26-03-01194/1 a 10 barres pour 12),
+                    # et c'est en la laissant que supprimer puis regenerer
+                    # les OF redonnait 10. On remet la base.
+                    retabli = self._etape_retablir_logikal(ligne)
+                    if retabli:
+                        plan.append(retabli)
                     continue
                 if not longueur:
                     refus.append(_(
@@ -663,6 +796,12 @@ class FmaLotFabrication(models.Model):
                 "Retraits non faits : toutes les nomenclatures de débit du "
                 "lot n'ont pas pu être lues. Un profilé absent peut l'être "
                 "faute de lecture, et non parce qu'il a été supprimé."))
+            # Ce qu'on ne sait pas mesurer garde le plan de coupe LOGIKAL.
+            for ligne in self.material_line_ids.filtered(
+                    lambda l: l.product_id not in besoin):
+                retabli = self._etape_retablir_logikal(ligne)
+                if retabli:
+                    plan.append(retabli)
             return plan, refus
 
         # SEULES LES LIGNES QUI VIENNENT D'UN PLAN DE COUPE. Une ligne
@@ -691,6 +830,31 @@ class FmaLotFabrication(models.Model):
                 "metres_apres": 0.0,
             })
         return plan, refus
+
+    def _etape_retablir_logikal(self, ligne):
+        """L'etape qui remet une ligne au plan de coupe LOGIKAL, ou None.
+
+        Regle de david (10/12/2026) : si LOGIKAL dit 12, Odoo met 12. Seul
+        un ecart REEL de la nomenclature de debit depuis l'import change ce
+        nombre — et ce cas-la est traite par l'ajustement, pas ici.
+
+        Rien a faire si la ligne n'a pas de base (ligne ajoutee a la main ou
+        depuis une nomenclature) ou si elle y est deja.
+        """
+        base = ligne.pricer_qty or 0.0
+        if base <= 0 or abs(ligne.product_qty - base) < 1e-6:
+            return None
+        return {
+            "product": ligne.product_id,
+            "ligne": ligne,
+            "geste": "retabli",
+            "base": base,
+            "ecart": 0.0,
+            "barres_avant": ligne.product_qty,
+            "barres_apres": base,
+            "metres_avant": ligne.debit_length,
+            "metres_apres": ligne.pricer_debit_length or ligne.debit_length,
+        }
 
     def _appliquer_besoin_nomenclatures(self, besoin, mesurable=True):
         """Ecrit l'ajustement dans le besoin matiere. Rend (rapport, refus).
@@ -747,6 +911,14 @@ class FmaLotFabrication(models.Model):
                     "product_qty": etape["barres_apres"],
                     "debit_length": etape["metres_apres"],
                 })
+
+            if etape["geste"] == "retabli":
+                rapport.append(_(
+                    "%(article)s : rétabli au plan de coupe LOGIKAL, "
+                    "%(bav)s → %(bap)s barre(s)",
+                    article=profile.display_name,
+                    bav=etape["barres_avant"], bap=etape["barres_apres"]))
+                continue
 
             rapport.append(_(
                 "%(article)s : %(bav)s → %(bap)s barre(s), "
