@@ -842,19 +842,36 @@ class FmaLotFabrication(models.Model):
     # LOGIKAL DIT 12, ODOO MET 12 : la base relue dans le fichier lui-meme
     # ------------------------------------------------------------------
     def _fichier_logikal(self):
-        """Le dernier fichier LOGIKAL importe sur une commande du lot.
+        """``(connecteur, contenu)`` du dernier export LOGIKAL LISIBLE du lot.
 
-        Le bouton « Import Pricer » le garde sur un sqlite.connector, avec la
-        commande cible. Rend l'enregistrement, ou un recordset vide.
+        Le bouton « Import Pricer » garde le fichier sur un sqlite.connector,
+        avec la commande cible. On les parcourt du plus recent au plus ancien
+        et on garde le premier dont le contenu EST une base SQLite : un
+        enregistrement peut porter un fichier vide ou absent du filestore
+        (constate le 10/12 sur A26-09-04028 et d'autres), et ce n'est pas une
+        raison de renoncer aux imports precedents. ``(None, b"")`` sinon.
         """
         self.ensure_one()
         commandes = self.line_ids.sale_line_id.order_id
         if not commandes:
-            return self.env["sqlite.connector"]
-        return self.env["sqlite.connector"].sudo().search([
+            return None, b""
+        connecteurs = self.env["sqlite.connector"].sudo().search([
             ("target_sale_order_id", "in", commandes.ids),
             ("file", "!=", False),
-        ], order="id desc", limit=1)
+        ], order="id desc")
+        for connecteur in connecteurs:
+            try:
+                contenu = base64.b64decode(connecteur.file or b"")
+            except Exception:  # noqa: BLE001 — un binaire illisible se saute
+                contenu = b""
+            if contenu.startswith(b"SQLite format 3"):
+                return connecteur, contenu
+        if connecteurs:
+            _logger.warning(
+                "Lot %s : aucun des %s fichier(s) importe(s) n'est une base "
+                "LOGIKAL lisible ; la base des barres reste celle du lot.",
+                self.display_name, len(connecteurs))
+        return None, b""
 
     def _barres_du_fichier_logikal(self, cache=None):
         """``{article: (barres, longueur m, metres coupes)}`` lus dans LOGIKAL.
@@ -871,7 +888,7 @@ class FmaLotFabrication(models.Model):
         alors la base qu'il a.
         """
         self.ensure_one()
-        connecteur = self._fichier_logikal()
+        connecteur, contenu = self._fichier_logikal()
         if not connecteur:
             return {}
         commande = connecteur.target_sale_order_id
@@ -885,13 +902,14 @@ class FmaLotFabrication(models.Model):
                 suffix=".sqlite3", prefix="fma_logikal_")
             try:
                 with os.fdopen(poignee, "wb") as tmp:
-                    tmp.write(base64.b64decode(connecteur.file))
+                    tmp.write(contenu)
                 devis = Engine.read_file(
                     chemin, source=connecteur.filename,
                     site_defaut=Engine._etiquette_site(commande))
-            except Exception:  # noqa: BLE001 — sans fichier lisible, pas de base
-                _logger.exception(
-                    "Lecture du fichier LOGIKAL du lot %s", self.display_name)
+            except Exception as erreur:  # noqa: BLE001 — pas de base, pas d'arret
+                _logger.warning(
+                    "Lecture du fichier LOGIKAL du lot %s : %s",
+                    self.display_name, erreur)
             finally:
                 try:
                     os.unlink(chemin)
