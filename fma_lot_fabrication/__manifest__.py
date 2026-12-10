@@ -255,7 +255,42 @@
     # exports Power BI ne bougent pas.
     # 1.120.9 (= 1.117.6 sur main) : bandeau « Ecart de quantites » retire du lot (demande de
     # david, 10/12/2026) ; le detail reste dans l'onglet Controle quantites.
-    "version": "19.0.1.120.9",
+    # 1.120.10 : CHANTIER — UNE LIGNE DE DEVIS, DEUX KITS, DEUX ORDRES.
+    # L'affaire ne porte plus une seule grosse nomenclature mais trois
+    # articles : le produit « <commande>_AFF », le KIT Debit
+    # « <commande>_AFF-DEB » — les barres du besoin matiere du lot et les
+    # operations de debit — et le KIT Assemblage « <commande>_AFF-ASM », en
+    # PHANTOM, qui porte tout ce qui n'est ni barre, ni vitrage, ni panneau.
+    # Le phantom est ce qui donne DEUX ordres et non trois : Odoo l'eclate
+    # dans l'OF d'assemblage.
+    #
+    # POURQUOI DES KITS. Parce qu'une nomenclature de kit se corrige a la
+    # main et que l'ordre suit : Odoo recale les composants d'un OF brouillon
+    # ou confirme quand sa nomenclature change. Avec un seul bloc, corriger
+    # une quantite de debit demandait de rejouer tout l'import.
+    #
+    # AUCUNE BARRE N'EST RECALCULEE : le KIT Debit reprend le besoin matiere
+    # du lot, resultat du plan de coupe LOGIKAL et de son ajustement
+    # (docs/pilotage/regle-barres-lot.md). La synchronisation va dans les
+    # DEUX SENS — une quantite changee a la main dans le kit entre au besoin
+    # matiere, et le controle des quantites la nommera comme saisie a la
+    # main, ce qui est voulu.
+    #
+    # LE KIT DEBIT N'EST PAS ENCORE EN MTO : les routes viendront avec le
+    # changement qui coupe l'approvisionnement a la confirmation de la
+    # commande. Les poser maintenant ferait naitre un SECOND OF de debit —
+    # celui du MTO, en plus de celui que le lot genere —, et les memes
+    # barres seraient consommees deux fois. D'ici la, l'OF de debit reste
+    # celui du lot et la nomenclature du kit n'est qu'une liste, exacte et
+    # synchronisee.
+    #
+    # Deux champs : fma_kit_affaire sur l'article, fma_est_ligne_affaire sur
+    # la ligne de devis. Un bouton « Recalculer l'affaire » sur le devis.
+    # Aucun champ renomme ni supprime : les exports Power BI ne bougent pas,
+    # mais ils comptent desormais une ligne « _AFF » a 0 € par affaire
+    # Chantier — une mesure qui additionne les quantites pour compter les
+    # menuiseries doit l'ecarter.
+    "version": "19.0.1.120.10",
     "category": "Manufacturing",
     "summary": "Mise en lot des menuiseries : commerce (devis) -> production (OF debit + OF assemblage)",
     "description": """
@@ -328,6 +363,7 @@ Voir README.md pour le detail du parametrage.
         "data/fma_atelier_ligne_data.xml",
         "views/fma_lot_fabrication_views.xml",
         "views/sale_order_views.xml",
+        "views/product_template_views.xml",
         "views/mrp_production_views.xml",
         "views/stock_picking_lot_views.xml",
         "views/purchase_order_views.xml",
