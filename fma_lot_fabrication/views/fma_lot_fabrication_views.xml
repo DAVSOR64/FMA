@@ -118,13 +118,9 @@
                          debit et les achats coute une barre manquante a la
                          scie, et personne ne va le chercher. Le detail est
                          dans l'onglet « Controle quantites ». -->
-                    <div class="alert alert-warning" role="alert"
-                         invisible="not controle_quantites">
-                        <strong>Écart de quantités dans ce lot.</strong>
-                        Les barres, l'OF de débit et les achats ne concordent
-                        pas — le détail est dans l'onglet
-                        « Contrôle quantités ».
-                    </div>
+                    <!-- Bandeau « Ecart de quantites » retire le 10/12/2026 a
+                         la demande de david : le detail reste dans l'onglet
+                         « Controle quantites ». -->
 
                     <!-- Le titre porte la DESIGNATION — « A26-00-00002 - Lot
                          3 » — et non le numero de sequence. C'est elle que le

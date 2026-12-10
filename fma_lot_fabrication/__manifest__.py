@@ -253,7 +253,9 @@
     # de commande, seul instant ou l'argent part, et l'acheteur peut passer
     # outre en l'assumant par ecrit. Aucun champ renomme ni supprime : les
     # exports Power BI ne bougent pas.
-    "version": "19.0.1.120.8",
+    # 1.120.9 (= 1.117.6 sur main) : bandeau « Ecart de quantites » retire du lot (demande de
+    # david, 10/12/2026) ; le detail reste dans l'onglet Controle quantites.
+    "version": "19.0.1.120.9",
     "category": "Manufacturing",
     "summary": "Mise en lot des menuiseries : commerce (devis) -> production (OF debit + OF assemblage)",
     "description": """
