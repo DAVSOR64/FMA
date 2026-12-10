@@ -221,10 +221,17 @@ class TestAffaireChantierKits(TransactionCase):
         bom = self._bom(self._article("-ASM"))
         self.assertFalse(self._quantite(bom, self.vitrage))
 
-    def test_14_l_article_de_l_affaire_est_fabrique_en_mto(self):
+    def test_14_l_article_de_l_affaire_ne_tire_rien_tout_seul(self):
+        """NON STOCKE ET SANS ROUTE, depuis le 10/12/2026.
+
+        Avec MTO + « Fabriquer », Odoo créait l'OF d'assemblage dès la
+        confirmation — donc avant que le lot existe, sur une nomenclature
+        vide — et la ligne d'affaire partait sur le bon de livraison. Les
+        deux ordres naissent maintenant de « Générer les OF ».
+        """
         self.commande._fma_sync_affaire_chantier()
         tmpl = self._article().product_tmpl_id
-        self.assertTrue(tmpl.is_storable)
+        self.assertFalse(tmpl.is_storable)
         self.assertEqual(tmpl.list_price, 0.0)
         self.assertFalse(tmpl.purchase_ok)
         self.assertTrue(tmpl.sale_ok)
@@ -235,7 +242,23 @@ class TestAffaireChantierKits(TransactionCase):
                       "mrp.route_warehouse0_manufacture"):
             route = self.env.ref(xmlid, raise_if_not_found=False)
             if route:
-                self.assertIn(route, tmpl.route_ids)
+                self.assertNotIn(route, tmpl.route_ids)
+
+    def test_142_les_routes_deja_posees_sont_retirees(self):
+        """La pré-prod porte des articles d'affaire créés AVEC les routes.
+
+        Ne plus les écrire ne suffit pas : sans retrait explicite, ils
+        continueraient de tirer un OF et une livraison à chaque
+        confirmation.
+        """
+        self.commande._fma_sync_affaire_chantier()
+        tmpl = self._article().product_tmpl_id
+        routes = self.commande._fma_routes_fabrication()
+        if not routes:
+            self.skipTest("routes de fabrication absentes de cette base")
+        tmpl.write({"route_ids": [(6, 0, routes.ids)]})
+        self.commande._fma_sync_affaire_chantier()
+        self.assertFalse(routes & tmpl.route_ids)
 
     def test_15_aucun_kit_ne_tire_encore_d_ordre(self):
         """LE PIEGE DU DOUBLE OF DE DEBIT.
@@ -261,6 +284,21 @@ class TestAffaireChantierKits(TransactionCase):
         self.assertTrue(
             self._article("-DEB").product_tmpl_id.is_storable,
             "stockable quand même : l'atelier le produira")
+
+    def test_16_la_ligne_d_affaire_ne_lance_aucun_mouvement(self):
+        """Elle fabrique, elle ne se livre pas.
+
+        Le client reçoit des menuiseries, pas « l'affaire ». Et laisser la
+        ligne déclencher une règle de stock ferait naître l'OF d'assemblage
+        dès la confirmation, sur une nomenclature encore vide.
+        """
+        self.commande._fma_sync_affaire_chantier()
+        ligne = self.commande.order_line.filtered("fma_est_ligne_affaire")
+        self.assertTrue(ligne, "la ligne d'affaire doit exister")
+        self.assertTrue(ligne._action_launch_stock_rule())
+        self.assertFalse(
+            ligne.move_ids.filtered(lambda m: m.state != "cancel"),
+            "aucun mouvement de stock sur la ligne d'affaire")
 
     # ------------------------------------------------------------------
     # Rejouer
@@ -389,3 +427,90 @@ class TestAffaireChantierKits(TransactionCase):
         self.assertEqual(
             [(p.default_code, q) for p, q, _u in besoins["debit"]],
             [("TEST-PROF", 3.0)])
+
+    # ------------------------------------------------------------------
+    # Les deux OF de l'affaire (FMA-2, 10/12/2026)
+    # ------------------------------------------------------------------
+    def _generer(self):
+        """Les deux OF de l'affaire, par le chemin du lot."""
+        return self.lot._chantier_generer_les_deux_of()
+
+    def test_50_deux_ordres_et_pas_un_de_plus(self):
+        ordres = self._generer()
+        self.assertEqual(len(ordres), 2, "un débit, un assemblage")
+        types = sorted(ordres.mapped("lot_production_type"))
+        self.assertEqual(types, ["assemblage", "debit"])
+
+    def test_51_chaque_ordre_porte_sa_nomenclature(self):
+        """C'EST CE QUI FAIT SUIVRE L'OF quand on corrige un KIT.
+
+        L'ancien OF de débit naissait sans nomenclature : modifier le besoin
+        matière ne le touchait plus.
+        """
+        ordres = self._generer()
+        debit = ordres.filtered(lambda p: p.lot_production_type == "debit")
+        assemblage = ordres - debit
+        self.assertEqual(debit.bom_id, self._bom(self._article("-DEB")))
+        self.assertEqual(assemblage.bom_id, self._bom(self._article()))
+        self.assertEqual(debit.product_id, self._article("-DEB"))
+        self.assertEqual(assemblage.product_id, self._article())
+        self.assertEqual(debit.product_qty, 1.0)
+        self.assertEqual(assemblage.product_qty, 1.0)
+
+    def test_52_l_assemblage_est_l_of_d_affaire(self):
+        ordres = self._generer()
+        assemblage = ordres.filtered(
+            lambda p: p.lot_production_type == "assemblage")
+        self.assertTrue(assemblage.fma_of_affaire)
+        self.assertEqual(assemblage.lot_fabrication_id, self.lot)
+
+    def test_53_le_lot_pointe_son_of_de_debit(self):
+        ordres = self._generer()
+        debit = ordres.filtered(lambda p: p.lot_production_type == "debit")
+        self.assertEqual(self.lot.production_debit_id, debit)
+
+    def test_54_un_second_appel_n_en_cree_pas_deux_de_plus(self):
+        """L'IDEMPOTENCE EST VITALE ICI : deux OF de débit consommeraient
+        deux fois les mêmes barres."""
+        premiers = self._generer()
+        seconds = self._generer()
+        self.assertEqual(premiers, seconds)
+        vivants = self.lot.production_ids.filtered(
+            lambda p: p.state != "cancel")
+        self.assertEqual(len(vivants), 2)
+
+    def test_55_un_of_preexistant_est_adopte(self):
+        """Les affaires de la pré-prod ont un OF d'assemblage né du MTO.
+
+        Il n'a pas de lot. En créer un second doublerait la matière : on
+        l'adopte et on lui pose ce qui lui manque.
+        """
+        self.commande._fma_sync_affaire_chantier()
+        article = self._article()
+        orphelin = self.env["mrp.production"].create({
+            "product_id": article.id,
+            "product_qty": 1.0,
+        })
+        ordres = self._generer()
+        assemblage = ordres.filtered(
+            lambda p: p.lot_production_type == "assemblage")
+        self.assertEqual(assemblage, orphelin, "adopté, pas doublé")
+        self.assertEqual(orphelin.lot_fabrication_id, self.lot)
+        self.assertTrue(orphelin.fma_of_affaire)
+
+    def test_56_l_ancien_of_de_debit_sans_nomenclature_est_annule(self):
+        ancien = self.env["mrp.production"].create({
+            "product_id": self.profile.id,
+            "product_qty": 1.0,
+            "lot_fabrication_id": self.lot.id,
+            "lot_production_type": "debit",
+        })
+        self._generer()
+        self.assertEqual(ancien.state, "cancel")
+
+    def test_57_le_controle_des_ordres_accepte_les_deux(self):
+        self._generer()
+        messages = [m for _code, m in self.lot._controle_nombre_d_ordres()]
+        self.assertFalse(
+            [m for m in messages if "sans nomenclature" in m],
+            "les deux OF portent leur nomenclature")

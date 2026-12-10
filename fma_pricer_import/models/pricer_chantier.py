@@ -35,12 +35,15 @@ from odoo import models
 
 _logger = logging.getLogger(__name__)
 
-#: Routes qu'une menuiserie de Chantier ne doit plus porter, et que l'article
-#: de l'affaire doit porter.
+#: Routes de fabrication, qu'une menuiserie de Chantier ne doit plus porter.
 ROUTES_FABRICATION = (
     "mrp.route_warehouse0_manufacture",
     "stock.route_warehouse0_mto",
 )
+
+#: La route d'achat. Une menuiserie ne s'achete pas davantage qu'elle ne se
+#: fabrique : si quelqu'un l'a posee a la main, elle part avec les autres.
+ROUTE_ACHAT = "purchase_stock.route_warehouse0_buy"
 
 
 class FmaPricerEngineChantier(models.AbstractModel):
@@ -132,11 +135,33 @@ class FmaPricerEngineChantier(models.AbstractModel):
                     "Chantier : route %s introuvable.", xmlid)
         return routes
 
+    def _chantier_routes_a_retirer(self):
+        """Toutes les routes qu'une menuiserie de Chantier doit perdre.
+
+        Les deux de fabrication, et celle d'achat : une menuiserie de
+        Chantier ne declenche RIEN. Ce qui se fabrique, c'est l'affaire.
+        """
+        routes = self._chantier_routes_fabrication()
+        achat = self.env.ref(ROUTE_ACHAT, raise_if_not_found=False)
+        if achat:
+            routes |= achat
+        return routes
+
     # ------------------------------------------------------------------
-    # Les menuiseries : vendables, et rien de plus
+    # Les menuiseries : vendues et expediees, et rien de plus
     # ------------------------------------------------------------------
     def _chantier_rendre_vendable(self, product):
         """Retire a l'article de la menuiserie tout ce qui declenche.
+
+        ELLE DEVIENT NON STOCKEE (``is_storable = False``). C'est le point
+        qui manquait : tant qu'elle restait stockable, sa livraison attendait
+        un stock que PLUS RIEN ne produisait — ses routes retirees, sa
+        nomenclature archivee, aucun OF ne la fabrique. Le bon de livraison
+        restait en attente pour toujours. Non stockee, elle est toujours
+        disponible : le bon est pret des la confirmation, et il se valide
+        comme en Diffus. Ce qui garantit qu'on n'expedie pas trop tot, c'est
+        le garde-fou de ``stock.picking.button_validate``, qui exige l'OF
+        d'assemblage termine — pas un stock qui ne viendra jamais.
 
         Les nomenclatures existantes sont ARCHIVEES, pas supprimees : une
         affaire importee en Diffus puis passee en Chantier en a deja, et une
@@ -144,8 +169,8 @@ class FmaPricerEngineChantier(models.AbstractModel):
         ne produisent plus et restent lisibles.
         """
         tmpl = product.product_tmpl_id.sudo()
-        vals = {"is_storable": True, "purchase_ok": False}
-        restantes = tmpl.route_ids - self._chantier_routes_fabrication()
+        vals = {"is_storable": False, "purchase_ok": False}
+        restantes = tmpl.route_ids - self._chantier_routes_a_retirer()
         if restantes != tmpl.route_ids:
             vals["route_ids"] = [(6, 0, restantes.ids)]
         tmpl.write(vals)

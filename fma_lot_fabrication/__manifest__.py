@@ -295,7 +295,9 @@
     # l'ajoute par son propre heritage). L'xpath ne trouvait rien : ParseError
     # a la mise a jour du module, et le build tombait. Ancre sur categ_id,
     # comme sqlite_connector le fait deja.
-    "version": "19.0.1.120.11",
+    # 19.0.1.120.12 : Chantier : les menuiseries ne sont plus stockables, la ligne d'affaire ne se livre plus,
+    # et « Generer les OF » cree les deux OF depuis les nomenclatures des kits.
+    "version": "19.0.1.120.12",
     "category": "Manufacturing",
     "summary": "Mise en lot des menuiseries : commerce (devis) -> production (OF debit + OF assemblage)",
     "description": """

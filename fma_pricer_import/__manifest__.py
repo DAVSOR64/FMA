@@ -446,7 +446,9 @@
     # 10/12. Le code de relecture reste (il ne lit qu'un lot a la fois) ;
     # la migration sera reecrite bornee, fichier par fichier, une fois le
     # build vert.
-    "version": "19.0.1.65.6",
+    # 19.0.1.65.7 : Chantier : les menuiseries deviennent NON STOCKEES et perdent aussi la route
+    # d'achat. Stockables, leur livraison attendait un stock que plus rien ne produisait.
+    "version": "19.0.1.65.7",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """

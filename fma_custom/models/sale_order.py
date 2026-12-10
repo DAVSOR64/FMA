@@ -647,8 +647,29 @@ class SaleOrder(models.Model):
                     besoin(article, porteur, q)
 
         forfaits = []  # (ligne, article, cout) : ni OF ni nomenclature
+        # CHANTIER : TOUT LE COUT PASSE PAR LES OF DE L'AFFAIRE. Depuis le
+        # modele du 10/12/2026, une affaire Chantier porte UNE ligne de
+        # fabrication — « <commande>_AFF » — et ses deux OF. Les lignes de
+        # menuiseries, elles, ne sont ni fabriquees ni achetees : elles se
+        # vendent et s'expedient. Leur faire porter un besoin, par
+        # eclatement de leur nomenclature ou en « revendu tel quel »,
+        # compterait la matiere DEUX FOIS : une fois sur les OF, une fois
+        # sur les menuiseries.
+        #
+        # Les champs sont lus par garde : fma_custom ne depend ni de
+        # sqlite_connector ni de fma_lot_fabrication, et on ne va pas
+        # declarer la dependance pour deux booleens.
+        champs = order._fields
+        par_l_affaire = (
+            "fma_ligne_production" in champs
+            and order.fma_ligne_production == "chantier"
+            and "fma_est_ligne_affaire" in order.order_line._fields
+            and any(l.fma_est_ligne_affaire for l in lignes))
+
         for sol in lignes:
             article = sol.product_id
+            if par_l_affaire and not sol.fma_est_ligne_affaire:
+                continue
             qty = _vers_unite_article(_line_uom(sol), sol.product_uom_qty, article)
             if not _has_bom(article, self.env):
                 # Article revendu tel quel.

@@ -7,9 +7,13 @@ moitie faites :
 * une menuiserie de Chantier ne doit RIEN declencher a la confirmation. Si
   une route « Fabriquer » ou MTO lui reste, l'appro recree un OF par
   menuiserie et on retrouve exactement ce que cette ligne supprime ;
-* elle doit rester STOCKABLE : c'est l'OF d'affaire qui la produit, en
-  co-produit, et le stock doit pouvoir la porter. Un article non stockable
-  ne recevrait rien de l'atelier, et la perte serait silencieuse ;
+* elle doit etre NON STOCKEE (decision du 10/12/2026 au soir). Elle n'est
+  plus produite du tout : ni fabriquee, ni achetee, ni sortie en co-produit
+  de l'OF d'affaire. Elle se vend et s'expedie, c'est tout. Stockable, sa
+  livraison attendait un stock que PLUS RIEN ne produisait — le bon restait
+  en attente pour toujours. Ce qui empeche d'expedier trop tot n'est donc
+  pas un stock, mais le garde-fou de stock.picking.button_validate, qui
+  exige l'OF d'assemblage termine ;
 * elle ne doit PLUS ETRE SUIVIE A L'EXEMPLAIRE. Le numero de serie sert au
   Diffus, ou l'atelier declare menuiserie par menuiserie. Une affaire
   Chantier se declare d'un bloc et sort deux etiquettes — le debit,
@@ -88,13 +92,25 @@ class TestChantierAffaire(TransactionCase):
         if self.mto:
             self.assertNotIn(self.mto, tmpl.route_ids, "MTO laissee")
 
-    def test_la_menuiserie_reste_stockable(self):
-        """Sans quoi l'OF d'affaire ne pourrait pas la produire."""
+    def test_la_menuiserie_devient_non_stockee(self):
+        """Sinon sa livraison attend un stock que rien ne produit."""
         self.moteur._chantier_rendre_vendable(self.menuiserie)
-        self.assertTrue(
+        self.assertFalse(
             self.menuiserie.product_tmpl_id.is_storable,
-            "non stockable, la menuiserie ne peut pas sortir en co-produit "
-            "de l'OF d'affaire : rien n'entre en stock, rien ne se livre")
+            "stockable, la menuiserie attend un stock que plus rien ne "
+            "produit : son bon de livraison ne part jamais")
+
+    def test_la_route_d_achat_part_aussi(self):
+        """Une menuiserie de Chantier ne s'achete pas davantage qu'elle ne
+        se fabrique."""
+        achat = self.env.ref(
+            "purchase_stock.route_warehouse0_buy", raise_if_not_found=False)
+        if not achat:
+            self.skipTest("route d'achat absente de cette base")
+        tmpl = self.menuiserie.product_tmpl_id
+        tmpl.route_ids = [(4, achat.id)]
+        self.moteur._chantier_rendre_vendable(self.menuiserie)
+        self.assertNotIn(achat, tmpl.route_ids)
 
     def test_la_menuiserie_n_est_plus_suivie_a_l_exemplaire(self):
         """Deux etiquettes par affaire, donc plus de numero par menuiserie.

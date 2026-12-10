@@ -7,25 +7,41 @@ d'un bloc. L'atelier ne declare que deux ordres — le debit, deja unique par
 lot, et un assemblage pour toute l'affaire —, et le lot de production est
 envoye en une fois.
 
-CE QUI FABRIQUE, C'EST L'AFFAIRE. Les lignes de menuiseries du devis se
-vendent, s'expedient et se facturent, mais ne declenchent plus rien : elles
-n'ont ni route ni nomenclature active. Une ligne a part porte l'affaire —
-« <commande>_AFF », fabriquee en MTO, quantite 1, prix 0 — avec UNE
-nomenclature qui cumule tous ses composants et tous ses temps. C'est elle
-qui tire les deux ordres et tous les approvisionnements. L'import l'ecrit :
-cf. fma_pricer_import/models/pricer_chantier.py.
+CE QUI FABRIQUE, C'EST L'AFFAIRE. Les lignes de menuiseries du devis sont
+NON STOCKEES, sans route ni nomenclature active : elles se vendent,
+s'expedient et se facturent, et ne declenchent plus rien. Une ligne a part
+porte l'affaire — « <commande>_AFF », quantite 1, prix 0 — avec UNE
+nomenclature qui cumule tous ses composants et tous ses temps. L'import
+desarme les menuiseries (fma_pricer_import/models/pricer_chantier.py) ;
+sale.order._fma_sync_affaire_chantier() ecrit l'affaire et ses deux kits
+(fma_affaire_chantier.py).
+
+LES DEUX ORDRES NAISSENT DE « GENERER LES OF », depuis le 10/12/2026 — et
+non plus d'une route MTO a la confirmation. La raison est simple : a la
+confirmation, le lot n'existe pas encore, donc le besoin matiere non plus,
+donc la nomenclature de l'affaire est VIDE. L'ordre naissait sans rien.
+L'article d'affaire est desormais non stocke et sans route, et
+sale.order.line._action_launch_stock_rule coupe l'appro de sa ligne.
 
 CE QUE LE LOT FAIT ICI, en consequence :
 
-* l'OF de DEBIT sort « <commande>_AFF-DEB » en sous-produit, et non un
-  ensemble debite par menuiserie : c'est ce seul article que la nomenclature
-  de l'affaire consomme ;
-* l'OF d'ASSEMBLAGE est celui de l'affaire. Le MTO le cree a la
-  confirmation de la commande ; le lot l'ADOPTE, ou le cree s'il manque. Il
-  n'en genere plus un par menuiserie — ils naissaient sans nomenclature
-  depuis que les menuiseries n'en ont plus, donc vides ;
-* les menuiseries sortent de cet ordre en CO-PRODUITS. Tout le cout va a
-  elles : l'article de l'affaire n'est pas ce que le client achete.
+* l'OF de DEBIT produit le KIT Debit « <commande>_AFF-DEB », EN SUIVANT SA
+  NOMENCLATURE (bom_id). C'est ce qui le fait suivre quand on corrige les
+  barres : l'ancien OF de debit naissait sans nomenclature et ne suivait
+  plus rien ;
+* l'OF d'ASSEMBLAGE produit « <commande>_AFF », en suivant la sienne. Le
+  KIT Assemblage y est eclate par Odoo (phantom), le KIT Debit y est un
+  composant pris sur stock ;
+* PLUS DE CO-PRODUITS. Les menuiseries ne sortent plus de cet ordre : elles
+  ne sont ni fabriquees ni achetees. Ce qu'on expedie, ce sont elles ; ce
+  qu'on fabrique, c'est l'affaire. Le garde-fou de
+  stock.picking.button_validate relie les deux en exigeant l'OF
+  d'assemblage termine avant le depart.
+
+LES AFFAIRES D'AVANT LA BASCULE gardent l'ancien chemin — un ordre par
+menuiserie, avec absorption — tant qu'elles portent de tels ordres : leurs
+OF sont peut-etre lances et leurs achats partis
+(cf. _chantier_sur_l_ancien_modele).
 
 PLUS DE NUMERO DE SERIE SUR UNE AFFAIRE CHANTIER. Le suivi a l'exemplaire
 sert au Diffus, ou l'atelier declare menuiserie par menuiserie et ou chacune
@@ -46,6 +62,7 @@ naitra plus d'ordre par menuiserie.
 import logging
 
 from odoo import Command, _, api, fields, models
+from odoo.exceptions import UserError
 from odoo.tools import float_is_zero
 
 from .fma_lot_fabrication import date_start_fname, uom_fname
@@ -772,3 +789,193 @@ class FmaLotFabrication(models.Model):
             ops=len(affaire.workorder_ids),
         ))
         return affaire
+
+    # ------------------------------------------------------------------
+    # Les deux OF de l'affaire, nes des nomenclatures des kits (10/12/2026)
+    # ------------------------------------------------------------------
+    def _chantier_sur_l_ancien_modele(self):
+        """Vrai si ce lot porte encore des OF par menuiserie.
+
+        Les affaires importees avant le 10/12/2026 ont un ordre d'assemblage
+        PAR MENUISERIE. On ne les bascule pas de force : leurs OF sont
+        peut-etre lances, leurs achats partis. Elles gardent l'ancien chemin
+        — absorption comprise — jusqu'a leur terme.
+        """
+        self.ensure_one()
+        return bool(self.production_assembly_ids.filtered(
+            lambda p: not p.fma_of_affaire and p.state != "cancel"))
+
+    def _chantier_generer_les_deux_of(self):
+        """UN OF de debit, UN OF d'assemblage, nes des nomenclatures des kits.
+
+        C'est le coeur du modele du 10/12/2026. Les deux ordres ne naissent
+        plus d'une route MTO a la confirmation — a ce moment-la le lot
+        n'existe pas et la nomenclature de l'affaire est vide — mais ICI, a
+        « Generer les OF », quand le besoin matiere est connu.
+
+        CHACUN PORTE SA NOMENCLATURE (``bom_id``), et c'est ce qui change
+        tout : corriger un KIT recale son OF (cf. FMA-3), alors que l'ancien
+        OF de debit naissait sans nomenclature et ne suivait plus rien.
+
+        Rend les deux ordres.
+        """
+        self.ensure_one()
+        Production = self.env["mrp.production"]
+        commande = self.sale_order_ids.sorted("id")[:1]
+        if not commande:
+            return Production
+
+        # Partir de nomenclatures a jour : le besoin matiere a pu bouger
+        # depuis le dernier import.
+        commande._fma_sync_affaire_chantier()
+        articles = commande._fma_articles_de_l_affaire()
+        if not articles["affaire"] or not articles["debit"]:
+            raise UserError(_(
+                "L'affaire %(cde)s n'a pas ses articles de fabrication "
+                "(« %(cde)s_AFF » et son KIT Débit). Relancez l'import, ou "
+                "le bouton « Recalculer l'affaire » sur le devis.",
+                cde=commande.name or self.name))
+
+        picking_type = self._get_picking_type()
+        debit = self._chantier_of_de_l_affaire(
+            commande, articles["debit"], picking_type, "debit")
+        if debit and self.production_debit_id != debit:
+            self.production_debit_id = debit
+        assemblage = self._chantier_of_de_l_affaire(
+            commande, articles["affaire"], picking_type, "assemblage")
+
+        self._chantier_ecarter_ancien_of_debit(debit)
+        return debit | assemblage
+
+    def _chantier_of_de_l_affaire(self, commande, article, picking_type,
+                                  type_of):
+        """L'OF d'un article de l'affaire : adopte s'il existe, cree sinon.
+
+        L'ADOPTION N'EST PAS UN LUXE. Avant le 10/12, l'article de l'affaire
+        portait MTO + « Fabriquer » : la confirmation de la commande creait
+        donc deja un OF d'assemblage. Ces ordres vivent en pre-prod. En
+        creer un second consommerait deux fois la matiere — on reprend
+        l'existant et on lui pose ce qui lui manque.
+        """
+        self.ensure_one()
+        Production = self.env["mrp.production"]
+        bom = commande._fma_bom_de(article)
+        existant = self._chantier_of_existant(article)
+
+        commun = self._common_production_vals(picking_type)
+        commun.update({
+            "lot_production_type": type_of,
+            "fma_of_affaire": type_of == "assemblage",
+        })
+
+        if existant:
+            # N'ECRIRE QUE CE QUI MANQUE. Un OF confirme a deja reserve et
+            # planifie : lui reecrire son type d'operation ou sa date le
+            # ferait repartir de zero.
+            a_ecrire = {}
+            for champ in ("lot_fabrication_id", "lot_production_type",
+                          "fma_of_affaire", "atelier_id",
+                          "x_studio_projet_de_la_vente",
+                          "x_studio_mtn_mrp_sale_order", "origin"):
+                if champ not in commun or champ not in Production._fields:
+                    continue
+                if not existant[champ] and commun[champ]:
+                    a_ecrire[champ] = commun[champ]
+            if bom and not existant.bom_id:
+                a_ecrire["bom_id"] = bom.id
+            if a_ecrire:
+                existant.write(a_ecrire)
+            if existant.state == "draft":
+                existant.action_confirm()
+            return existant
+
+        vals = dict(commun)
+        vals.update({
+            "product_id": article.id,
+            "product_qty": 1.0,
+            uom_fname(Production): article.uom_id.id,
+            "bom_id": bom.id if bom else False,
+        })
+        ordre = Production.create(vals)
+        ordre.action_confirm()
+        return ordre
+
+    def _chantier_of_existant(self, article):
+        """Un OF vivant pour cet article : celui du lot, ou celui du MTO.
+
+        On cherche AUSSI hors du lot : un OF ne de la route MTO a la
+        confirmation n'a jamais eu de ``lot_fabrication_id``. La recherche
+        est sure parce que l'article est propre a la commande
+        (« <commande>_AFF ») : aucun autre lot ne peut le produire.
+        """
+        self.ensure_one()
+        Production = self.env["mrp.production"]
+        du_lot = self.production_ids.filtered(
+            lambda p: p.product_id == article and p.state != "cancel")
+        if du_lot:
+            return du_lot.sorted("id")[:1]
+        return Production.search(
+            [("product_id", "=", article.id),
+             ("state", "not in", ("done", "cancel"))],
+            order="id", limit=1)
+
+    def _chantier_ecarter_ancien_of_debit(self, nouveau):
+        """Annule l'OF de debit SANS NOMENCLATURE herite de l'ancien modele.
+
+        Il produisait « Debit du lot » et ne suivait aucune nomenclature :
+        le garder a cote du nouveau ferait deux ordres pour les memes barres.
+        ON NE TOUCHE PAS A UN OF DEMARRE — des barres sont peut-etre deja
+        coupees ; il est alors seulement signale.
+        """
+        self.ensure_one()
+        anciens = self.production_ids.filtered(
+            lambda p: (p.lot_production_type == "debit"
+                       and p != nouveau
+                       and p.state != "cancel"
+                       and not p.bom_id))
+        if not anciens:
+            return
+        demarres = anciens.filtered(lambda p: p.state not in ("draft", "confirmed"))
+        a_annuler = anciens - demarres
+        if a_annuler:
+            a_annuler.action_cancel()
+            self.message_post(body=_(
+                "Ancien OF de débit sans nomenclature annulé au profit de "
+                "l'OF du KIT Débit : %(ofs)s.",
+                ofs=", ".join(a_annuler.mapped("name"))))
+        if demarres:
+            self.message_post(body=_(
+                "ATTENTION : l'ancien OF de débit %(ofs)s est démarré et n'a "
+                "pas été annulé. Il consomme les mêmes barres que l'OF du "
+                "KIT Débit — vérifiez lequel l'atelier doit suivre.",
+                ofs=", ".join(demarres.mapped("name"))))
+
+    def _chantier_verifier_ateliers(self):
+        """Signale un OF du lot sans atelier, et dit lequel manquait.
+
+        L'atelier vient de ``_atelier_par_etiquette()``, qui le deduit du
+        SITE et de la LIGNE de la commande (« LRE Chantier »…). Quand le
+        couple n'a pas d'atelier en base, l'OF sort sans — et il disparait
+        alors du macro-planning et des restitutions de capacite, qui
+        raisonnent par atelier. Sans message, personne ne le voit : l'OF
+        existe, il est simplement invisible la ou on le cherche.
+        """
+        self.ensure_one()
+        Production = self.env["mrp.production"]
+        if "atelier_id" not in Production._fields:
+            return
+        orphelins = self.production_ids.filtered(
+            lambda p: p.state != "cancel" and not p.atelier_id)
+        if not orphelins:
+            return
+        commande = self.sale_order_ids.sorted("id")[:1]
+        self.message_post(body=_(
+            "Ordre(s) sans atelier : %(ofs)s. Site « %(site)s », ligne "
+            "« %(ligne)s » — aucun atelier ne correspond à ce couple. Ces "
+            "ordres n'apparaîtront ni au macro-planning ni dans la "
+            "capacité tant qu'il n'est pas créé.",
+            ofs=", ".join(orphelins.mapped("display_name")),
+            site=(commande.fma_site_production or _("non renseigné")),
+            ligne=(dict(commande._fields["fma_ligne_production"].selection).get(
+                commande.fma_ligne_production, commande.fma_ligne_production)
+                if commande else _("non renseignée"))))

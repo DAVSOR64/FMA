@@ -1487,9 +1487,20 @@ class FmaLotFabrication(models.Model):
                 lot.action_confirm()
 
             deja = lot.production_ids
-            productions = lot._generate_debit_order()
-            debit_cree = productions - deja
-            productions |= lot._generate_assembly_orders()
+
+            # CHANTIER, MODELE DU 10/12/2026 : les deux ordres naissent des
+            # nomenclatures des kits, et non d'un OF de debit sans
+            # nomenclature plus un OF par menuiserie. Les affaires d'avant
+            # gardent l'ancien chemin : leurs ordres sont peut-etre lances.
+            chantier_kits = (lot._est_chantier()
+                             and not lot._chantier_sur_l_ancien_modele())
+            if chantier_kits:
+                productions = lot._chantier_generer_les_deux_of()
+                debit_cree = lot.env["mrp.production"].browse()
+            else:
+                productions = lot._generate_debit_order()
+                debit_cree = productions - deja
+                productions |= lot._generate_assembly_orders()
 
             # Un OF cree reste en brouillon : il ne reserve rien, n'entre pas
             # au planning et n'apparait pas dans le flux atelier. Les OF
@@ -1522,7 +1533,13 @@ class FmaLotFabrication(models.Model):
             lot._rattacher_achats()
             lot._fusionner_achats_du_lot()
 
-            if lot._est_chantier():
+            if chantier_kits:
+                # MODELE DU 10/12 : rien de plus. Pas de co-produits —
+                # les menuiseries ne sont plus fabriquees, elles se vendent
+                # et s'expedient —, pas d'absorption, pas de scission. Les
+                # deux ordres portent deja tout ce qu'il faut.
+                lot._chantier_verifier_ateliers()
+            elif lot._est_chantier():
                 # LIGNE CHANTIER : pas de scission par numero de serie. UN
                 # ordre d'assemblage porte toute l'affaire, et les
                 # menuiseries en sortent en co-produits, chacune avec son

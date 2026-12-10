@@ -61,6 +61,23 @@
                         string="Besoin matière (Excel)"
                         invisible="not lot_fabrication_id"
                         help="Le même besoin matière, en classeur filtrable."/>
+
+                <!-- CHANTIER : LE DEPART ATTEND L'ASSEMBLAGE. Les menuiseries
+                     y sont non stockées, donc toujours « disponibles » : le
+                     bon serait validable avant même que l'affaire soit
+                     fabriquée. Le bouton ne s'affiche que quand le départ est
+                     effectivement bloqué, et seulement pour l'Inventaire. -->
+                <button name="action_fma_expedier_quand_meme" type="object"
+                        string="Expédier quand même"
+                        class="btn-secondary"
+                        groups="stock.group_stock_manager"
+                        invisible="not fma_expedition_bloquee"
+                        confirm="L'assemblage de l'affaire n'est pas terminé. Expédier quand même ?"
+                        help="Expédie malgré l'ordre d'assemblage non terminé. La décision est notée dans le fil du bon."/>
+            </xpath>
+
+            <xpath expr="//field[@name='origin']" position="after">
+                <field name="fma_expedition_bloquee" invisible="1"/>
             </xpath>
         </field>
     </record>

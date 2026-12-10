@@ -358,6 +358,26 @@ class FmaLotFabrication(models.Model):
                     "%(nb)s OF d'assemblage pour %(attendu)s menuiserie(s) "
                     "du lot.", nb=len(assemblages), attendu=attendu)))
 
+        # CHANTIER, MODELE DU 10/12 : CHAQUE OF PORTE SA NOMENCLATURE.
+        # C'est elle qui fait suivre l'OF quand on corrige un KIT. Un OF
+        # sans nomenclature est un ordre de l'ancien modele resté en place :
+        # il ne suivra plus rien, et personne ne s'en apercevra.
+        #
+        # Les lots encore sur l'ancien modele sont epargnes : leurs ordres
+        # n'ont jamais eu de nomenclature, et les allumer tous ne dirait
+        # rien d'utile.
+        if (self._chantier()
+                and hasattr(self, "_chantier_sur_l_ancien_modele")
+                and not self._chantier_sur_l_ancien_modele()):
+            sans_bom = (debits | assemblages).filtered(lambda p: not p.bom_id)
+            if sans_bom:
+                ecarts.append(("ordres", _(
+                    "OF sans nomenclature : %(liste)s. En Chantier, l'OF de "
+                    "débit suit le KIT Débit et l'OF d'assemblage suit le "
+                    "produit de l'affaire ; sans nomenclature, corriger un "
+                    "KIT ne les touche plus.",
+                    liste=", ".join(sorted(sans_bom.mapped("name"))))))
+
         # Les ordres qui vivent sur les lignes de la commande sans lot.
         #
         # UNE LIGNE DE COMMANDE PEUT SE PARTAGER ENTRE DEUX LOTS — 3
@@ -393,11 +413,12 @@ class FmaLotFabrication(models.Model):
     def _assemblages_attendus(self):
         """Combien d'OF d'assemblage ce lot doit compter.
 
-        UN SEUL EN CHANTIER : l'affaire est l'article fabrique, les
-        menuiseries en sortent en co-produits, et c'est l'OF d'affaire qui
-        les porte toutes. Les ordres par menuiserie des affaires importees
-        avant la bascule sont des doublons — et ceux qui ont demarre
-        survivent a l'annulation : les compter est precisement ce qu'on veut.
+        UN SEUL EN CHANTIER : l'affaire est l'article fabrique. Depuis le
+        modele du 10/12/2026, les menuiseries n'en sortent meme plus en
+        co-produits — elles ne sont ni fabriquees ni achetees, seulement
+        vendues et expediees. Les ordres par menuiserie des affaires
+        importees avant la bascule sont des doublons, et ceux qui ont
+        demarre survivent a l'annulation : les compter est ce qu'on veut.
 
         PAR MENUISERIE EN DIFFUS, et par exemplaire des que l'article est
         suivi au numero de serie : une ligne de deux donne deux ordres. Un

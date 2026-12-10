@@ -88,6 +88,28 @@ class SaleOrderLine(models.Model):
         "par leurs propres lignes.",
     )
 
+    def _action_launch_stock_rule(self, *, previous_product_uom_qty=False):
+        """La ligne d'affaire ne lance NI LIVRAISON NI APPROVISIONNEMENT.
+
+        C'est ici que se joue la difference entre l'affaire et ce qu'on
+        expedie. L'article « <commande>_AFF » represente l'affaire entiere :
+        le mettre sur un bon de livraison n'aurait aucun sens — le client
+        recoit des menuiseries —, et le laisser declencher une regle de
+        stock ferait naitre l'OF d'assemblage DES LA CONFIRMATION, sur une
+        nomenclature encore vide puisque le lot n'existe pas.
+
+        Les menuiseries, elles, passent normalement : ce sont elles qui
+        creent le bon de livraison de l'affaire.
+
+        Les deux ordres de l'affaire naissent de « Generer les OF », quand le
+        besoin matiere est connu (cf. fma_lot_fabrication.action_generate_orders).
+        """
+        lignes = self.filtered(lambda l: not l.fma_est_ligne_affaire)
+        if not lignes:
+            return True
+        return super(SaleOrderLine, lignes)._action_launch_stock_rule(
+            previous_product_uom_qty=previous_product_uom_qty)
+
 
 class SaleOrder(models.Model):
     _inherit = "sale.order"
@@ -393,11 +415,39 @@ class SaleOrder(models.Model):
         return self.env["product.product"].sudo().search(
             [("default_code", "=", reference)], limit=1)
 
+    def _fma_articles_de_l_affaire(self):
+        """Les trois articles de l'affaire, SANS RIEN ECRIRE NI CREER.
+
+        ``_fma_sync_affaire_chantier()`` les cree et les recale ; celle-ci se
+        contente de les retrouver, pour qui a seulement besoin de les
+        designer — la generation des OF, les controles, les tests. Rend un
+        dictionnaire dont les valeurs peuvent etre vides si la synchro n'a
+        jamais tourne sur cette commande.
+        """
+        self.ensure_one()
+        base = "%s%s" % (self.name or "", SUFFIXE_AFFAIRE)
+        return {
+            "affaire": self._fma_chercher_article(base),
+            "debit": self._fma_chercher_article(base + SUFFIXE_KIT_DEBIT),
+            "assemblage": self._fma_chercher_article(
+                base + SUFFIXE_KIT_ASSEMBLAGE),
+        }
+
     def _fma_article_affaire(self):
         """« <commande>_AFF » : ce que l'affaire fabrique.
 
-        Stockable, « Fabriquer » + MTO : c'est ce triplet qui fait tirer les
-        deux ordres et tous les approvisionnements.
+        NON STOCKE ET SANS AUCUNE ROUTE, depuis le 10/12/2026. Il a d'abord
+        ete pense stockable avec « Fabriquer » + MTO, pour que la
+        confirmation tire d'elle-meme les ordres. Deux effets de bord l'ont
+        fait abandonner : Odoo creait l'OF d'assemblage DES LA CONFIRMATION,
+        avant que le lot et son besoin matiere existent — donc sur une
+        nomenclature encore vide — et la ligne d'affaire partait sur le bon
+        de livraison, ou elle n'a rien a faire : ce sont les menuiseries
+        qu'on expedie, pas l'affaire.
+
+        Les deux ordres naissent donc de « Generer les OF », au moment ou le
+        besoin matiere est connu. L'appro de cette ligne est coupe par
+        ``sale.order.line._action_launch_stock_rule``.
 
         fma_exclu_reperes EST OBLIGATOIRE : sans lui, is_lotable serait vrai
         sur la ligne d'affaire (elle a une nomenclature), et l'affaire
@@ -409,7 +459,7 @@ class SaleOrder(models.Model):
         modele = self._fma_modele_article()
         vals = {
             "type": "consu",
-            "is_storable": True,
+            "is_storable": False,
             "sale_ok": True,
             "purchase_ok": False,
             "list_price": 0.0,
@@ -426,7 +476,7 @@ class SaleOrder(models.Model):
                 uom_id=modele["uom_id"],
                 categ_id=modele["categ_id"],
                 company_id=False))
-        self._fma_recaler_article(article, vals, routes=True)
+        self._fma_recaler_article(article, vals, retirer_fabrication=True)
         return article
 
     def _fma_article_kit(self, suffixe, kind, nom):
@@ -476,12 +526,19 @@ class SaleOrder(models.Model):
         self._fma_recaler_article(article, vals, routes=False)
         return article
 
-    def _fma_recaler_article(self, article, vals, routes=False):
+    def _fma_recaler_article(self, article, vals, routes=False,
+                             retirer_fabrication=False):
         """N'ECRIT QUE CE QUI A CHANGE.
 
         Un write inconditionnel sur un article declenche les recalculs de
         tout ce qui en depend — et sur une affaire reimportee chaque semaine,
         pour rien.
+
+        ``retirer_fabrication`` RETIRE « Fabriquer » et MTO au lieu de les
+        poser. Il ne suffit pas de ne plus les ecrire : les articles
+        d'affaire crees en pre-prod avant le 10/12 les portent deja, et sans
+        retrait explicite ils continueraient de tirer un OF et une livraison
+        a chaque confirmation.
         """
         tmpl = article.product_tmpl_id.sudo()
         a_ecrire = {nom: valeur for nom, valeur in vals.items()
@@ -489,6 +546,10 @@ class SaleOrder(models.Model):
         voulues = self._fma_routes_fabrication() if routes else None
         if voulues and (voulues - tmpl.route_ids):
             a_ecrire["route_ids"] = [(6, 0, (tmpl.route_ids | voulues).ids)]
+        if retirer_fabrication:
+            restantes = tmpl.route_ids - self._fma_routes_fabrication()
+            if restantes != tmpl.route_ids:
+                a_ecrire["route_ids"] = [(6, 0, restantes.ids)]
         if a_ecrire:
             tmpl.write(a_ecrire)
 
