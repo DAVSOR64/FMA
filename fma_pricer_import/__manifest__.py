@@ -391,6 +391,13 @@
     # « Comparer aux nomenclatures de debit » : il poste le tableau de ce que
     # la generation fera — barres LOGIKAL, ecart, barres apres ajustement —
     # et n'ecrit plus rien. L'ajustement, lui, tourne a « Generer les OF ».
+    #
+    # UNE MIGRATION ACCOMPAGNE CETTE VERSION — migrations/19.0.1.65.1 — pour
+    # retablir les lots que la reprise avait recalcules et poser le repere
+    # sur tous les lots vivants. Elle porte le numero de CETTE lignee : sur
+    # main, la meme migration vit en 19.0.1.60.18. Une migration ne se joue
+    # qu'au franchissement de son numero, et un repertoire portant le numero
+    # de l'autre branche ne serait jamais lu.
     # cf. docs/pilotage/regle-barres-lot.md
     "version": "19.0.1.65.1",
     "category": "Sales",
