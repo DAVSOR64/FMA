@@ -123,64 +123,42 @@ class TestEtiquetteChantier(TransactionCase):
             set(coproduits.product_id.ids),
             {self.fenetre.id, self.porte.id})
 
-    def test_10_une_seule_etiquette_par_affaire(self):
-        """UNE SEULE, decision de david du 10/12/2026.
-
-        Deux etiquettes — « DÉBIT » et « ASSEMBLAGE » — obligeaient a
-        choisir la bonne sur le casier, pour rien : l'affaire se declare
-        d'un bloc. On scanne la meme a la scie, puis au montage.
+    def test_10_deux_etiquettes_par_affaire(self):
+        """Debit et assemblage, dans cet ordre, et rien de plus.
 
         Trois menuiseries, trois numeros de serie en base — l'affaire a ete
-        montee sur des articles restes suivis —, et pourtant une seule
-        etiquette : c'est l'affaire qu'on etiquette, pas ses exemplaires.
+        montee sur des articles restes suivis —, et pourtant deux
+        etiquettes : c'est l'affaire qu'on etiquette, pas ses exemplaires.
         """
         self.assertEqual(len(self.affaire.fma_series_menuiserie_ids), 3)
         ordres = self.lot._fma_ordres_a_etiqueter()
         self.assertEqual(ordres, self.debit | self.affaire)
         etiquettes = ordres._fma_etiquettes()
-        self.assertEqual(len(etiquettes), 1)
-        self.assertEqual(etiquettes[0]["repere"], "AFFAIRE")
+        self.assertEqual(len(etiquettes), 2)
+        self.assertEqual(
+            [e["repere"] for e in etiquettes], ["DÉBIT", "ASSEMBLAGE"])
+        self.assertEqual(
+            [e["serie"] for e in etiquettes],
+            [self.debit.name, self.affaire.name])
         series = set(self.affaire.fma_series_menuiserie_ids.mapped("name"))
         self.assertFalse(
             series & {e["serie"] for e in etiquettes},
             "aucune etiquette ne porte un numero de menuiserie")
 
-    def test_101_un_seul_ordre_donne_la_meme_etiquette(self):
-        """Debit seul, assemblage seul : c'est la meme affaire."""
-        seule = self.debit._fma_etiquettes()
-        self.assertEqual(len(seule), 1)
-        self.assertEqual(seule[0]["repere"], "AFFAIRE")
-        self.assertEqual(seule[0]["serie"], self.lot.name)
-
-    def test_11_l_etiquette_porte_le_lot_et_les_deux_ordres(self):
-        """Le code-barres est LE NOM DU LOT, pas un numero d'ordre.
-
-        C'est ce qui permet de la scanner deux fois : le poste decide
-        ensuite quel ordre ouvrir.
-        """
-        etiquette = self.lot._fma_ordres_a_etiqueter()._fma_etiquettes()[0]
-        self.assertEqual(etiquette["serie"], self.lot.name)
+    def test_11_l_etiquette_d_affaire_designe_l_affaire(self):
+        """Meme en-tete que le debit, pas de casier, et son propre numero."""
+        etiquette = self.affaire._fma_etiquettes()[0]
+        reference = self.debit._fma_etiquettes()[0]
+        self.assertEqual(
+            etiquette["affaire_ligne"], reference["affaire_ligne"])
+        self.assertEqual(etiquette["lot_court"], reference["lot_court"])
         self.assertEqual(etiquette["commande"], self.commande.name)
-        self.assertIn(self.debit.name, etiquette["of"])
-        self.assertIn(self.affaire.name, etiquette["of"])
-        self.assertLess(
-            etiquette["of"].index(self.debit.name),
-            etiquette["of"].index(self.affaire.name),
-            "le debit d'abord")
+        self.assertEqual(etiquette["of"], self.affaire.name)
+        self.assertEqual(etiquette["serie"], self.affaire.name)
         self.assertEqual(etiquette["casier"], "")
         self.assertEqual(etiquette["exemplaire"], "")
         self.assertTrue(etiquette["barcode_src"].startswith(
             "data:image/png;base64,"))
-
-    def test_13_scanner_le_lot_ouvre_le_debit_puis_l_assemblage(self):
-        """LA MEME ETIQUETTE, DEUX FOIS : a la scie, puis au montage."""
-        Serie = self.env["stock.lot"]
-        _serie, ordre = Serie._fma_trouver(self.lot.name)
-        self.assertEqual(ordre, self.debit, "tant que le debit n'est pas fini")
-
-        self.debit.state = "done"
-        _serie, ordre = Serie._fma_trouver(self.lot.name)
-        self.assertEqual(ordre, self.affaire, "le debit fini, l'assemblage")
 
     def test_12_la_complexite_est_celle_de_l_affaire(self):
         """Une seule etiquette d'assemblage : elle porte le cumul.
@@ -193,15 +171,15 @@ class TestEtiquetteChantier(TransactionCase):
         if champ not in self.affaire._fields:
             self.skipTest("complexite non installee sur cette base")
         self.affaire.write({champ: "A*2\nB*1"})
-        etiquette = self.lot._fma_ordres_a_etiqueter()._fma_etiquettes()[0]
+        etiquette = self.affaire._fma_etiquettes()[0]
         self.assertEqual(etiquette["complexite"], "A*2 B*1")
 
-    def test_20_le_rendu_pdf_ne_sort_qu_une_page(self):
+    def test_20_le_rendu_pdf_ne_sort_que_deux_pages(self):
         ordres = self.lot._fma_ordres_a_etiqueter()
         html = self.env["ir.actions.report"]._render_qweb_html(
             "fma_etiquette_scan.report_etiquette_of", ordres.ids
         )[0].decode()
-        self.assertEqual(html.count("page-break-after"), 1)
+        self.assertEqual(html.count("page-break-after"), 2)
         self.assertIn(self.affaire.name, html)
         self.assertIn(self.debit.name, html)
         for serie in self.affaire.fma_series_menuiserie_ids:

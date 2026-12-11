@@ -493,15 +493,10 @@ class StockLot(models.Model):
     def _fma_trouver(self, code):
         """(numero de serie, ordre) designes par un code scanne.
 
-        Quatre codes sont acceptes : le Code128 de l'etiquette (le numero de
-        serie), son QR code (le lien SAV), le numero d'un ordre de
+        Trois codes sont acceptes : le Code128 de l'etiquette (le numero de
+        serie), son QR code (le lien SAV), et le numero d'un ordre de
         fabrication — pour une menuiserie qui ne serait pas suivie au numero
-        de serie — et LE NOM D'UN LOT CHANTIER.
-
-        Ce dernier est l'etiquette unique de l'affaire (10/12/2026). Elle ne
-        designe pas un ordre, mais une affaire : c'est ici qu'on decide
-        lequel de ses deux ordres ouvrir. On scanne donc la meme etiquette a
-        la scie, puis au montage.
+        de serie.
         """
         Ordre = self.env["mrp.production"].sudo()
         code = (code or "").strip()
@@ -534,38 +529,7 @@ class StockLot(models.Model):
             ordre = Ordre.search([("name", "=", candidat)], limit=1)
             if ordre:
                 return self.browse(ordre.lot_producing_ids[:1].id), ordre
-            ordre = self._fma_ordre_du_lot_chantier(candidat)
-            if ordre:
-                return self.browse(), ordre
         return self.browse(), Ordre
-
-    def _fma_ordre_du_lot_chantier(self, code):
-        """L'ordre a travailler quand on scanne l'etiquette d'une affaire.
-
-        LE DEBIT D'ABORD, puis l'assemblage. C'est l'ordre de l'atelier :
-        tant que les barres ne sont pas coupees, c'est le debit qu'on
-        pointe ; une fois qu'il est termine (ou annule), la meme etiquette
-        ouvre l'assemblage.
-        """
-        Ordre = self.env["mrp.production"].sudo()
-        Lot = self.env["fma.lot.fabrication"].sudo()
-        if "fma_ligne_production" not in Lot._fields:
-            return Ordre
-        lot = Lot.search([("name", "=", code),
-                          ("fma_ligne_production", "=", "chantier")], limit=1)
-        if not lot:
-            return Ordre
-        vivants = lot.production_ids.filtered(
-            lambda p: p.state not in ("done", "cancel"))
-        debit = vivants.filtered(
-            lambda p: p.lot_production_type == "debit")[:1]
-        if debit:
-            return debit
-        assemblage = vivants.filtered("fma_of_affaire")[:1]
-        if assemblage:
-            return assemblage
-        return vivants.filtered(
-            lambda p: p.lot_production_type == "assemblage")[:1]
 
     # ------------------------------------------------------------------
     # Etiquette
