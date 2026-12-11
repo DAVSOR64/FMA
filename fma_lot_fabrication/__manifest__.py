@@ -303,7 +303,10 @@
     # 1.120.14 : le repli de datation des operations passe lui aussi par
     # bypass_duration_calculation, sinon Odoo 19 jette la fin du cycle
     # (cf. mrp_capacity_planning 1.1.2, qui porte le correctif principal).
-    "version": "19.0.1.120.14",
+    # 1.120.15 : le chainage debit/assemblage lit le delai de securite dans
+    # mrp_capacity_planning au lieu d'en garder sa propre copie a 6
+    # (cf. mrp_capacity_planning 1.1.3, qui porte le correctif).
+    "version": "19.0.1.120.15",
     "category": "Manufacturing",
     "summary": "Mise en lot des menuiseries : commerce (devis) -> production (OF debit + OF assemblage)",
     "description": """

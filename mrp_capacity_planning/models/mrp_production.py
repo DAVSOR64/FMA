@@ -9,6 +9,22 @@ from odoo.exceptions import UserError, ValidationError
 
 _logger = logging.getLogger(__name__)
 
+#: Jours OUVRES entre la fin de fabrication et la livraison client. Le
+#: retroplanning part de la livraison et recule d'autant pour poser la fin
+#: de fab.
+#:
+#: LES DEUX NOMBRES ETAIENT PERMUTES (corrige le 11/12/2026) : la fin de fab
+#: reculait de 6 jours et les composants n'arrivaient que 4 jours avant le
+#: debut. On fabriquait donc trop tot pour livrer, et la matiere arrivait
+#: trop tard pour commencer. Les deux valeurs vivent ici, nommees, pour
+#: qu'un prochain reglage n'en deplace qu'une.
+JOURS_SECURITE_LIVRAISON = 4
+
+#: Jours OUVRES entre l'arrivee des composants et le DEBUT de fabrication.
+#: Le transfert amont est date d'autant avant le premier jour de l'atelier,
+#: sa date limite restant ce premier jour.
+JOURS_AVANCE_COMPOSANTS = 6
+
 
 class MrpProduction(models.Model):
     _inherit = "mrp.production"
@@ -427,7 +443,8 @@ class MrpProduction(models.Model):
     # ============================================================
     # ENTRY POINT FROM SALE ORDER (SO -> MO)
     # ============================================================
-    def _macro_payloads_depuis_livraison(self, sale_order, security_days=6):
+    def _macro_payloads_depuis_livraison(
+            self, sale_order, security_days=JOURS_SECURITE_LIVRAISON):
         """Retroplanning de CET OF, calcule SANS RIEN ECRIRE.
 
         Renvoie ``(end_fab_dt, payloads)`` : la fin de fabrication visee,
@@ -540,7 +557,8 @@ class MrpProduction(models.Model):
             for wo in self.workorder_ids.filtered(lambda w: w.state != "cancel")
         )
 
-    def compute_macro_schedule_from_sale(self, sale_order, security_days=6):
+    def compute_macro_schedule_from_sale(
+            self, sale_order, security_days=JOURS_SECURITE_LIVRAISON):
         """Planifie UN ordre de fabrication depuis la date de livraison."""
         self.ensure_one()
         end_fab_dt, payloads = self._macro_payloads_depuis_livraison(
@@ -598,7 +616,7 @@ class MrpProduction(models.Model):
         return True
 
     def compute_macro_schedule_from_sale_batch(self, sale_order=None,
-                                               security_days=6):
+                                               security_days=JOURS_SECURITE_LIVRAISON):
         """Planifie PLUSIEURS ordres de fabrication en groupant les ecritures.
 
         Chaque OF garde ses propres dates : rien n'est mutualise du calcul,
@@ -1049,7 +1067,8 @@ class MrpProduction(models.Model):
     # ============================================================
     def _update_components_picking_dates(self):
         """
-        - scheduled_date = 4 jours ouvrés avant le début fab (matin 07:30)
+        - scheduled_date = JOURS_AVANCE_COMPOSANTS jours ouvrés avant le
+          début fab (matin 07:30), soit six jours
         - date_deadline  = début fab (matin 07:30)
         Recherche pickings via picking_ids (champ natif, robuste toutes versions —
         le procurement group n'existe plus sur mrp.production en v19).
@@ -1091,17 +1110,21 @@ class MrpProduction(models.Model):
 
         first_wc = self.workorder_ids[:1].workcenter_id if self.workorder_ids else None
 
-        # Reculer de 4 jours ouvrés depuis le début de fabrication
+        # Reculer de JOURS_AVANCE_COMPOSANTS jours ouvrés depuis le début
+        # de fabrication. C'etait 4, et la fin de fab reculait de 6 : les
+        # deux nombres etaient permutes (cf. JOURS_SECURITE_LIVRAISON).
         transfer_day = start_day
-        for _jour in range(4):
+        for _jour in range(JOURS_AVANCE_COMPOSANTS):
             transfer_day = self._previous_working_day(transfer_day, first_wc)
 
         scheduled_dt = datetime.combine(transfer_day, time(7, 30))
         deadline_dt = datetime.combine(start_day, time(7, 30))
 
         _logger.info(
-            "MO %s : transfert composants scheduled=%s deadline=%s (4j ouvrés avant début fab %s)",
-            self.name, scheduled_dt, deadline_dt, start_day
+            "MO %s : transfert composants scheduled=%s deadline=%s "
+            "(%sj ouvrés avant début fab %s)",
+            self.name, scheduled_dt, deadline_dt,
+            JOURS_AVANCE_COMPOSANTS, start_day
         )
 
         vals = {}
@@ -1572,7 +1595,8 @@ class MrpProduction(models.Model):
         return not bool(started_wos)
 
     @api.model
-    def action_batch_recompute_macro_not_started(self, security_days=6):
+    def action_batch_recompute_macro_not_started(
+            self, security_days=JOURS_SECURITE_LIVRAISON):
         productions = self.search([("state", "in", ["confirmed", "progress"])])
         treated = 0
         skipped_started = 0
@@ -1713,10 +1737,13 @@ class MrpProduction(models.Model):
         first_wc = workorders[0].workcenter_id
         new_start = self._morning_dt(first_start_day, first_wc) if first_start_day else None
 
-        # Date transfert = 4 jours ouvrés avant début fab
+        # Date transfert = JOURS_AVANCE_COMPOSANTS jours ouvrés avant début
+        # fab. L'apercu de replanification refaisait ce calcul avec son
+        # propre 4 : il annoncait donc une date de transfert que
+        # _update_components_picking_dates n'ecrivait pas.
         transfer_day = first_start_day
         if transfer_day:
-            for transfer_idx in range(4):
+            for transfer_idx in range(JOURS_AVANCE_COMPOSANTS):
                 transfer_day = self._previous_working_day(transfer_day, first_wc)
 
         # Commandes d'achat liées à l'OF

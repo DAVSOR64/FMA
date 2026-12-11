@@ -46,6 +46,13 @@ from odoo import Command, _, api, fields, models
 from odoo.exceptions import UserError, ValidationError
 from odoo.tools import float_compare, float_is_zero
 
+# mrp_capacity_planning est une dependance declaree de ce module : le
+# delai de securite y est defini une fois, et nous le lisons la plutot
+# que d'en garder une copie qui divergerait au premier reglage.
+from odoo.addons.mrp_capacity_planning.models.mrp_production import (
+    JOURS_SECURITE_LIVRAISON,
+)
+
 _logger = logging.getLogger(__name__)
 
 #: Le REMPLISSAGE — vitrages ET panneaux, « All / Remplissage » — ne se
@@ -2115,7 +2122,9 @@ class FmaLotFabrication(models.Model):
             ))
         self.message_post(body="".join(corps))
 
-    def _chainer_debit_et_assemblage(self, security_days=6, fin_forcee=None):
+    def _chainer_debit_et_assemblage(
+            self, security_days=JOURS_SECURITE_LIVRAISON,
+            fin_forcee=None):
         """Planifie le lot : l'assemblage depuis la livraison, le debit avant.
 
         Le retroplanning existe deja dans mrp_capacity_planning, mais il
