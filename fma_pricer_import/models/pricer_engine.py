@@ -1323,6 +1323,25 @@ class FmaPricerEngine(models.AbstractModel):
 
         return vitrages, quincaillerie, issues
 
+    def _bom_pour_recherche(self):
+        """mrp.bom pour retrouver une nomenclature existante.
+
+        EN CHANTIER SEULEMENT, les archivees comptent. Les nomenclatures des
+        menuiseries y sont archivees apres ecriture : sans ce contexte, le
+        reimport d'une affaire ne retrouverait pas l'archivee et en creerait
+        une neuve a chaque passage. Le calcul resterait juste — _fma_bom_de
+        prend la plus recente — mais la base enflerait sans fin.
+
+        EN DIFFUS, RIEN NE CHANGE, et c'est voulu : aucune nomenclature n'y
+        est archivee par nous. Une affaire repassee de Chantier en Diffus
+        doit d'ailleurs retrouver une nomenclature ACTIVE, donc neuve ; la
+        rouvrir ici la laisserait archivee, et plus rien ne la fabriquerait.
+        """
+        Bom = self.env["mrp.bom"].sudo()
+        if self.env.context.get("fma_chantier"):
+            Bom = Bom.with_context(active_test=False)
+        return Bom
+
     def _sync_bom(self, product, pivot_line, unchanged=False):
         """(Re)construit la nomenclature d'une menuiserie.
 
@@ -1366,7 +1385,7 @@ class FmaPricerEngine(models.AbstractModel):
             men, product)
         components.extend(vitrages)
 
-        Bom = self.env["mrp.bom"].sudo()
+        Bom = self._bom_pour_recherche()
         bom = Bom.search(
             [
                 ("product_tmpl_id", "=", product.product_tmpl_id.id),
@@ -1517,7 +1536,7 @@ class FmaPricerEngine(models.AbstractModel):
         if not operations and not lignes:
             return missing
 
-        Bom = self.env["mrp.bom"].sudo()
+        Bom = self._bom_pour_recherche()
         bom = Bom.search(
             [
                 ("product_tmpl_id", "=", debit.product_tmpl_id.id),
@@ -1940,7 +1959,7 @@ class FmaPricerEngine(models.AbstractModel):
             for (item, uom), qty in merged.items()
             if qty
         ]
-        Bom = self.env["mrp.bom"].sudo()
+        Bom = self._bom_pour_recherche()
         # Sans filtre sur le type : une nomenclature posee « normal » par un
         # import precedent doit basculer en phantom, pas cohabiter avec elle.
         bom = Bom.search(

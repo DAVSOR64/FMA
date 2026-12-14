@@ -448,7 +448,7 @@
     # build vert.
     # 19.0.1.65.7 : Chantier : les menuiseries deviennent NON STOCKEES et perdent aussi la route
     # d'achat. Stockables, leur livraison attendait un stock que plus rien ne produisait.
-    "version": "19.0.1.65.7",
+    "version": "19.0.1.65.8",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """

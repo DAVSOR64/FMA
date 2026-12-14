@@ -143,3 +143,64 @@ class TestChantierAffaire(TransactionCase):
         self.assertTrue(
             bom.exists(), "supprimee, elle emporterait les OF qui s'y lient")
         self.assertFalse(bom.active, "elle ne doit plus produire")
+
+    def _semi_fini(self, suffixe, nature):
+        """Un semi-fini de la menuiserie, avec sa nomenclature active."""
+        article = self.env["product.product"].create({
+            "name": "Semi-fini %s" % suffixe,
+            "default_code": "%s-%s" % (self.menuiserie.default_code, suffixe),
+            "fma_semi_fini": nature,
+        })
+        bom = self.env["mrp.bom"].create({
+            "product_tmpl_id": article.product_tmpl_id.id,
+            "product_qty": 1.0,
+        })
+        return article, bom
+
+    def test_les_nomenclatures_des_semi_finis_sont_archivees_aussi(self):
+        """Les TROIS nomenclatures, pas seulement celle de la menuiserie.
+
+        On n'archivait que « <ref> » : « <ref>-DEB » et « <ref>-QUI »
+        restaient actives, soit deux par ligne que plus rien ne fabrique.
+        """
+        _debit, bom_debit = self._semi_fini("DEB", "debit")
+        _kit, bom_kit = self._semi_fini("QUI", "quincaillerie")
+        self.moteur._chantier_rendre_vendable(self.menuiserie)
+        self.assertFalse(
+            bom_debit.active, "l'ensemble debite ne fabrique rien non plus")
+        self.assertFalse(
+            bom_kit.active, "le kit quincaillerie non plus")
+        self.assertTrue(
+            bom_debit.exists() and bom_kit.exists(),
+            "archivees et non supprimees : les kits de l'affaire s'en "
+            "nourrissent encore, _fma_bom_de les lit en active_test=False")
+
+    def test_un_homonyme_sans_nature_de_semi_fini_est_epargne(self):
+        """Le filtre fma_semi_fini n'est pas un ornement.
+
+        Un article ordinaire qui porterait la meme reference ne doit pas
+        perdre sa nomenclature au passage.
+        """
+        intrus = self.env["product.product"].create({
+            "name": "Article ordinaire",
+            "default_code": "%s-DEB" % self.menuiserie.default_code,
+        })
+        bom = self.env["mrp.bom"].create({
+            "product_tmpl_id": intrus.product_tmpl_id.id,
+            "product_qty": 1.0,
+        })
+        self.moteur._chantier_rendre_vendable(self.menuiserie)
+        self.assertTrue(
+            bom.active, "il n'est pas ne de cette menuiserie")
+
+    def test_le_diffus_ne_rouvre_pas_les_nomenclatures_archivees(self):
+        """La recherche de l'import n'ouvre les archivees QU'EN Chantier.
+
+        En Diffus une affaire doit retrouver une nomenclature ACTIVE : la
+        rouvrir archivee la laisserait inerte, et plus rien ne fabriquerait.
+        """
+        diffus = self.moteur._bom_pour_recherche()
+        self.assertTrue(diffus._context.get("active_test", True))
+        chantier = self.moteur.with_context(
+            fma_chantier=True)._bom_pour_recherche()
+        self.assertFalse(chantier._context.get("active_test", True))

@@ -32,6 +32,7 @@ presente trois fois dans l'affaire compte trois fois.
 import logging
 
 from odoo import models
+from odoo.addons.sqlite_connector import noms_articles
 
 _logger = logging.getLogger(__name__)
 
@@ -175,15 +176,41 @@ class FmaPricerEngineChantier(models.AbstractModel):
             vals["route_ids"] = [(6, 0, restantes.ids)]
         tmpl.write(vals)
 
+        # LES TROIS NOMENCLATURES, pas seulement celle de la menuiserie.
+        # On n'archivait que « <ref> » ; « <ref>-DEB » et « <ref>-QUI »
+        # restaient actives, soit deux nomenclatures par ligne que plus rien
+        # ne fabrique — 44 sur une affaire de 22 menuiseries. Elles polluaient
+        # la liste et, actives, restaient visibles de _bom_find.
+        modeles = tmpl | self._chantier_semi_finis(product).product_tmpl_id
         boms = self.env["mrp.bom"].sudo().search(
-            [("product_tmpl_id", "=", tmpl.id), ("active", "=", True)])
+            [("product_tmpl_id", "in", modeles.ids), ("active", "=", True)])
         if boms:
             boms.write({"active": False})
             _logger.info(
-                "Chantier : nomenclature(s) de %s archivée(s) — l'affaire "
-                "porte désormais la fabrication.", product.default_code)
+                "Chantier : %s nomenclature(s) de %s archivée(s) — l'affaire "
+                "porte désormais la fabrication.",
+                len(boms), product.default_code)
 
         self._chantier_retirer_le_suivi(tmpl)
+
+    def _chantier_semi_finis(self, product):
+        """L'ensemble debite et le kit quincaillerie d'une menuiserie.
+
+        Resolus par leur reference — « <ref>-DEB », « <ref>-QUI » —, comme
+        _ensure_semi_fini les ecrit, et CONFIRMES par fma_semi_fini. Ce
+        second filtre n'est pas un ornement : il interdit d'archiver par
+        accident la nomenclature d'un article ordinaire qui porterait la
+        meme reference. On n'archive que ce qui est ne de cette menuiserie.
+        """
+        base = (product.default_code or product.name or "").strip()
+        if not base:
+            return self.env["product.product"]
+        codes = ["%s-%s" % (base, suffixe)
+                 for suffixe in noms_articles.SEMI_FINIS]
+        return self.env["product.product"].sudo().with_context(
+            active_test=False).search(
+                [("default_code", "in", codes),
+                 ("fma_semi_fini", "!=", False)])
 
     def _chantier_retirer_le_suivi(self, tmpl):
         """Plus de numero de serie sur une menuiserie de Chantier.
