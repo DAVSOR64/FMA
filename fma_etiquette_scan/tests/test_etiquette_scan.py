@@ -207,6 +207,20 @@ class TestEtiquetteScan(EtiquetteScanCommon, TransactionCase):
         tape = "".join(aller.get(c, c) for c in self.serie1.name)
         self.assertNotEqual(tape, self.serie1.name)
         self.assertEqual(Serie._fma_trouver(tape)[0], self.serie1)
+        # Ponctuation deplacee par la disposition du poste — « - » et « _ »
+        # deviennent « § » et « ! » en francais Mac comme en belge.
+        mac = self.serie1.name.replace("-", "§").replace("_", "!")
+        self.assertNotEqual(mac, self.serie1.name)
+        self.assertEqual(Serie._fma_trouver(mac)[0], self.serie1)
+        # N'IMPORTE QUELLE ponctuation, meme inconnue des tables : le parc
+        # melange les postes et les reglages de douchette, et le dernier
+        # recours compare les seuls caracteres alphanumeriques.
+        exotique = self.serie1.name.replace("-", "+").replace("_", "}")
+        self.assertEqual(Serie._fma_trouver(exotique)[0], self.serie1)
+        # Et le numero d'un ORDRE se rattrape pareil.
+        self.assertEqual(
+            Serie._fma_trouver(self.ordre2.name.replace("/", "@"))[1],
+            self.ordre2)
         self.assertFalse(Serie._fma_trouver("INCONNU")[0])
 
     def test_21_ordre_du_code_pour_l_atelier(self):

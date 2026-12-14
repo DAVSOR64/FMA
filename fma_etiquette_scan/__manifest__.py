@@ -28,7 +28,7 @@
     # scannable aux deux postes. Decision de david du 11/12/2026 : l'atelier
     # veut une etiquette par ordre, comme avant. Le code-barres redevient donc
     # le numero de l'ordre, et stock_lot ne cherche plus de lot Chantier.
-    "version": "19.0.1.8.2",
+    "version": "19.0.1.8.3",
     "category": "Manufacturing",
     "summary": "Une etiquette par menuiserie : declaration de fabrication au "
                "scan, localisation et SAV au numero de serie",
