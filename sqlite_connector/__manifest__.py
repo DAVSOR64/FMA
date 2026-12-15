@@ -86,12 +86,7 @@
     # lequel des deux etait en cause (SAV A26-12-10852, 04/12/2026). On
     # retient le premier et on le journalise : un doublon de fiche se
     # corrige sur les fiches, pas en refusant d'importer.
-    # 1.24.1 : reprise sur cette lignee du correctif d'urgence parti en
-    # production (1.21.1 la-bas) : deux clients homonymes ne font plus
-    # echouer l'import. Le rapprochement se fait par le NOM ; quand deux
-    # fiches le portent, la lecture de part.id levait « Expected
-    # singleton ». On retient le premier et on le journalise.
-    "version": "19.0.1.24.1",
+    "version": "19.0.1.21.2",
     "description": """
 
     """,
