@@ -60,7 +60,7 @@
     # lequel des deux etait en cause (SAV A26-12-10852, 04/12/2026). On
     # retient le premier et on le journalise : un doublon de fiche se
     # corrige sur les fiches, pas en refusant d'importer.
-    "version": "19.0.1.21.1",
+    "version": "19.0.1.21.2",
     "description": """
 
     """,

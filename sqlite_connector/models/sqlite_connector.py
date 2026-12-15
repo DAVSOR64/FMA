@@ -1250,7 +1250,15 @@ class SqliteConnector(models.Model):
                 #_logger.warning("**********Unite de mesure********* %s " % str(unit) )
                 categorie = '__export__.product_category_19_b8423373'
                 if not self.env['product.product'].search([('default_code', '=', refart)], limit=1):
-                    creation_article(Article, refart, nom, unit, categorie ,fournisseur,prixB ,delai, UV, SaisieManuelle, Qte,RefLogikal,ColorLogikal,UnitLogikal,LengthLogikal)
+                    # IsManual ET NON SaisieManuelle : celle-ci appartient a la
+                    # boucle des ARTICLES, pas a celle des PROFILES. Sur un
+                    # fichier sans AllArticles, la boucle precedente ne tournait
+                    # pas et la variable n'existait meme pas — UnboundLocalError,
+                    # import a terre. Et quand elle tournait, chaque profile
+                    # heritait du drapeau du DERNIER article lu : fma_article_libre
+                    # etait pose au hasard. IsManual est lu plus haut, sur la ligne
+                    # du profile lui-meme (AllProfiles.IsManual).
+                    creation_article(Article, refart, nom, unit, categorie ,fournisseur,prixB ,delai, UV, IsManual, Qte,RefLogikal,ColorLogikal,UnitLogikal,LengthLogikal)
                 else :
                     creation_commande(Commande, refart, unit, fournisseur,prixB ,delai, UV, Qte)
             
