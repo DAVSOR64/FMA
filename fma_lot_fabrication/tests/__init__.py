@@ -4,3 +4,4 @@ from . import test_of_affaire_mto_chantier
 from . import test_generer_of_devis_confirme
 from . import test_controle_quantites
 from . import test_affaire_chantier_kits
+from . import test_plafond_menuiseries

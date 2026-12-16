@@ -306,7 +306,16 @@
     # 1.120.15 : le chainage debit/assemblage lit le delai de securite dans
     # mrp_capacity_planning au lieu d'en garder sa propre copie a 6
     # (cf. mrp_capacity_planning 1.1.3, qui porte le correctif).
-    "version": "19.0.1.120.15",
+    # 1.120.16 : LE BUILD DE PRODUCTION DU 16/12/2026 MOURAIT AU
+    # CHARGEMENT. fma_ligne_production est calcule ET stocke : la mise a
+    # jour le cree et le marque a recalculer sur tous les lots. Le premier
+    # flush le recalcule et valide les contraintes qu'il declenche —
+    # _check_max_menuiserie etait du nombre, et s'executait donc sur chaque
+    # lot jamais verifie depuis sa creation. LOT-2026-0014 porte 30
+    # menuiseries pour un plafond a 8 : ValidationError jusqu'a
+    # Registry.new, registre a terre. Le champ sort des declencheurs ; la
+    # contrainte le relit toujours pour exempter le Chantier.
+    "version": "19.0.1.120.16",
     "category": "Manufacturing",
     "summary": "Mise en lot des menuiseries : commerce (devis) -> production (OF debit + OF assemblage)",
     "description": """

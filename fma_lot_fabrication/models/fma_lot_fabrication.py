@@ -1321,7 +1321,22 @@ class FmaLotFabrication(models.Model):
     # ------------------------------------------------------------------
     # Contraintes
     # ------------------------------------------------------------------
-    @api.constrains("line_ids", "company_id", "fma_ligne_production")
+    # PAS « fma_ligne_production » DANS LES DECLENCHEURS, ET SURTOUT PAS.
+    # Le champ est CALCULE ET STOCKE : la mise a jour du module le cree et
+    # le marque a recalculer sur TOUS les lots de la base. Le premier flush
+    # du chargement le recalcule, appelle _validate_fields dessus, et cette
+    # contrainte s'executait alors sur chaque lot jamais verifie depuis sa
+    # creation. LOT-2026-0014 porte 30 menuiseries pour un plafond a 8 : la
+    # ValidationError est remontee jusqu'a Registry.new et le build de
+    # production du 16/12/2026 est mort au chargement.
+    #
+    # Le plafond parle du CONTENU du lot — ses lignes et le reglage de la
+    # societe. La ligne de production ne fait que l'exempter ; la relire
+    # ci-dessous est legitime, revalider toute la base parce qu'elle a ete
+    # recalculee ne l'est pas. Un lot qui passe de Chantier a Diffus n'est
+    # donc plus recontrole : de toute facon, le refuser bloquerait
+    # l'ecriture sur la COMMANDE, ce que personne ne veut.
+    @api.constrains("line_ids", "company_id")
     def _check_max_menuiserie(self):
         for lot in self:
             # Ligne Chantier : l'affaire tient en un seul lot, quelle que soit
