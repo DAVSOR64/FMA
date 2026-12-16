@@ -117,6 +117,63 @@
     # le nom en texte, puis « Ouvrir » -- affichaient deux fois la meme chose
     # et laissaient le piege en place : on clique sur « Lot », on tombe dans
     # la cellule.
+    # 1.118.0 : une ligne d'achat partagee entre plusieurs lots est coupee
+    # avant d'etre deplacee. L'appro natif fusionne les besoins qu'il ne sait
+    # pas distinguer -- au moment ou les ordres sont confirmes, les lots d'une
+    # affaire portent des besoins identiques, la planification n'intervenant
+    # qu'apres -- et sortait UNE ligne pour trois lots, posee sur le bon du
+    # premier. Mesure sur A26-11-10613 : 22 pieces servant 6 + 8 + 8. Les
+    # profiles se repartissaient, la quincaillerie et le vitrage non.
+    # En 19.0 il n'y a plus de levier natif : procurement.group a disparu et
+    # stock.move.group_id avec lui. On coupe donc la ligne nous-memes, au
+    # besoin pres, en ne touchant qu'a l'achat a la commande -- un article
+    # suivi en stock est servi depuis le stock et n'appartient a aucun lot.
+    # Le mouvement de collecte, lui, reste mutualise : les morceaux partagent
+    # son chainage. Le total achete ne bouge pas, chaque lot arrondissant sa
+    # part au-dessus sur ce qui RESTE de la ligne.
+    # 1.118.1 : reprise des correctifs livres en production sur la lignee
+    # main (1.117.1 et 1.117.2 la-bas). Le numero monte au-dessus du 1.118.0
+    # de cette branche pour que la mise a jour se joue quel que soit l'etat
+    # de la base.
+    #   - En secours du cycle, les assemblages d'un lot demarrent ensemble.
+    #     _chainer_debit_et_assemblage retroplanifiait chaque assemblage
+    #     separement : ils finissaient le meme jour mais demarraient chacun
+    #     selon leur charge, et le lot s'etalait (A26-11-10255 : debit le 8
+    #     mars, assemblages le 9 et le 11). On aligne les retardataires sur
+    #     le premier debut en reculant leur fin de fab du meme nombre de
+    #     jours ouvres : ils finissent plus tot, jamais plus tard.
+    #   - Le cycle resequence les operations avant de les dater. Le
+    #     resequencement aligne le champ natif "sequence" sur "op_sequence"
+    #     (mrp_capacity_planning 1.1.1), mais le chemin du cycle ne l'appelait
+    #     nulle part : sans cet appel, la correction ne servait qu'aux
+    #     replanifications.
+    # 1.119.0 : l'atelier des OF porte la ligne — « LRE Chantier », « LRE
+    # Diffus ». _atelier_par_etiquette cherche d'abord le code
+    # « SITE-LIGNE », le site venant de la commande quand le fichier l'a dit
+    # et de l'etiquette sinon. Si ce code ne designe personne, on retombe mot
+    # pour mot sur la recherche d'avant : rien ne change tant que les six
+    # ateliers ne sont pas crees. Le lot porte aussi la ligne, en lecture
+    # seule, pour se filtrer et se grouper.
+    #
+    # A TRANCHER AVANT LA PROD : la capacite est rattachee a l'atelier. Les
+    # ressources affectees a « LRE » ne compteront ni pour « LRE Chantier »
+    # ni pour « LRE Diffus » — les tableaux de charge afficheront ces
+    # ateliers sans capacite tant qu'on ne les aura pas reparties, ou
+    # regroupe la charge par site.
+    # 1.120.0 : ligne Chantier, UN OF d'assemblage par affaire.
+    # - Le plafond de menuiseries par lot ne s'applique pas au Chantier,
+    #   dont l'affaire tient en un seul lot.
+    # - Les OF par menuiserie, toujours crees par l'appro standard, sont
+    #   vides dans un OF d'affaire (« <commande>_ASM ») : composants et
+    #   menuiseries DEPLACES (le lien vers la livraison tient), operations
+    #   cumulees par poste (meme charge), un numero de serie par menuiserie
+    #   en co-produit, cout reparti au prorata du cout standard. Les OF vides
+    #   sont annules. Voir models/fma_lot_chantier.py et
+    #   tests/test_of_affaire_chantier.py. Le Diffus garde la scission.
+    # - La liste de quincaillerie numerote les casiers d'un lot Chantier avec
+    #   les numeros de l'OF d'affaire.
+    # Nouveaux champs (fma_of_affaire, fma_series_menuiserie_ids) : montee
+    # de version obligatoire.
     # 1.117.1 : en secours du cycle, les assemblages d'un lot demarrent
     # ensemble. _chainer_debit_et_assemblage retroplanifie chaque assemblage
     # separement : ils finissent le meme jour mais demarrent chacun selon leur
@@ -139,11 +196,55 @@
     # qu'une ligne resiste. Deux usages mesurent la meme chose — la
     # repartition des couts, et la reprise des nomenclatures dans le besoin
     # matiere — et ils ne doivent pas pouvoir diverger.
-    # 1.117.4 : la fin de fabrication du lot 1 recule de 5 jours ouvres de
+    # 1.120.1 : _metres_de_profile est decoupe (reprise de la lignee main,
+    # 1.117.3 la-bas). La regle de conversion vit dans
+    # _metres_par_article_de_profile, qui rend le detail par article et NOMME
+    # les lignes qu'il n'a pas su mesurer ; _metres_de_profile n'en fait plus
+    # que la somme, resultat inchange.
+    # 1.120.3 : « Generer les OF » refuse de partir tant qu'aucune commande
+    # du lot n'est confirmee. Le bouton etait visible des l'import, devis non
+    # signe : on pouvait lancer des ordres de fabrication ET DES ACHATS sur
+    # un devis que le client n'avait pas rendu. Le controle est dans
+    # action_generate_orders, pas seulement dans la vue : un bouton masque
+    # n'empeche ni une action serveur ni un appel venu d'ailleurs. Un lot
+    # sans commande — saisi a la main — reste libre.
+    # 1.120.4 : la fin de fabrication du lot 1 recule de 5 jours ouvres de
     # plus que le delai de securite d'Odoo. Celui-ci reste a 0 pour dater le
     # bon de livraison au jour de l'engagement ; la marge de l'atelier est
     # codee en dur dans le moteur des cycles.
-    # 1.117.5 : CONTROLE DES QUANTITES. Cinq mesures sur la chaine d'un lot
+    # 1.120.5 : LIGNE CHANTIER — le lot n'engendre plus un ordre
+    # d'assemblage PAR MENUISERIE. Depuis que les menuiseries d'une affaire
+    # Chantier ne fabriquent plus (pricer 1.63.6), ces ordres naissaient
+    # sans nomenclature : un seul composant, aucune operation, aucun
+    # vitrage. C'est ce qu'on a vu sur A26-12-10714.
+    #
+    # Ce qui fabrique, c'est l'affaire. Le lot ADOPTE l'ordre que le MTO de
+    # « <commande>_AFF » cree a la confirmation de la commande, et le cree
+    # lui-meme s'il manque — jamais les deux. Les menuiseries en sortent en
+    # CO-PRODUITS, chacune avec son numero de serie, et tout le cout va a
+    # elles. L'OF de debit sort « _AFF-DEB », le seul ensemble que la
+    # nomenclature de l'affaire consomme, et sa gamme vient de la : l'import
+    # y a deja fait la somme, en quantite 1.
+    #
+    # L'ABSORPTION RESTE pour les affaires importees avant la bascule, mais
+    # elle ne touche plus a l'ordre d'affaire quand celui-ci porte sa propre
+    # nomenclature : y additionner les quantites des ordres par menuiserie
+    # multiplierait chacun de ses composants. Ces ordres sont alors des
+    # doublons, et ils sont annules — sauf ceux qui ont demarre.
+    # 1.120.6 : la documentation du Chantier suit le retrait du suivi a
+    # l'exemplaire (cf. fma_pricer_import 1.65.0) : une affaire ne pose plus
+    # de numero de serie, et la numerotation des co-produits ne joue que
+    # pour les articles restes suivis, auxquels Odoo en reclame un a la
+    # cloture. Aucun changement de comportement ici : la boucle filtrait
+    # deja sur le suivi de l'article.
+    # 1.120.7 : LE BESOIN MATIERE NE SORT PLUS LE PAVE 2, « Quincaillerie
+    # par repere », a la demande du metier. Le pave 1 donne le besoin du lot
+    # et la page suivante la liste par article, qui est celle que le magasin
+    # suit. Le pave est garde EN COMMENTAIRE dans le gabarit, et non
+    # supprime : il reparaitra d'un seul geste si l'atelier le redemande.
+    # Le calcul qui ne servait qu'a lui est commente avec lui — inutile de
+    # parcourir les casiers pour personne.
+    # 1.120.8 : CONTROLE DES QUANTITES. Cinq mesures sur la chaine d'un lot
     # — barres LOGIKAL, besoin matiere, OF de debit, achats, nombre d'OF —,
     # parce qu'un maillon qui glisse ne se voyait nulle part : un OF de debit
     # sorti a 10 barres pour un besoin de 12 se decouvrait a la scie. Le
@@ -152,9 +253,60 @@
     # de commande, seul instant ou l'argent part, et l'acheteur peut passer
     # outre en l'assumant par ecrit. Aucun champ renomme ni supprime : les
     # exports Power BI ne bougent pas.
-    # 1.117.6 : bandeau « Ecart de quantites » retire du lot (demande de
+    # 1.120.9 (= 1.117.6 sur main) : bandeau « Ecart de quantites » retire du lot (demande de
     # david, 10/12/2026) ; le detail reste dans l'onglet Controle quantites.
-    "version": "19.0.1.117.6",
+    # 1.120.10 : CHANTIER — UNE LIGNE DE DEVIS, DEUX KITS, DEUX ORDRES.
+    # L'affaire ne porte plus une seule grosse nomenclature mais trois
+    # articles : le produit « <commande>_AFF », le KIT Debit
+    # « <commande>_AFF-DEB » — les barres du besoin matiere du lot et les
+    # operations de debit — et le KIT Assemblage « <commande>_AFF-ASM », en
+    # PHANTOM, qui porte tout ce qui n'est ni barre, ni vitrage, ni panneau.
+    # Le phantom est ce qui donne DEUX ordres et non trois : Odoo l'eclate
+    # dans l'OF d'assemblage.
+    #
+    # POURQUOI DES KITS. Parce qu'une nomenclature de kit se corrige a la
+    # main et que l'ordre suit : Odoo recale les composants d'un OF brouillon
+    # ou confirme quand sa nomenclature change. Avec un seul bloc, corriger
+    # une quantite de debit demandait de rejouer tout l'import.
+    #
+    # AUCUNE BARRE N'EST RECALCULEE : le KIT Debit reprend le besoin matiere
+    # du lot, resultat du plan de coupe LOGIKAL et de son ajustement
+    # (docs/pilotage/regle-barres-lot.md). La synchronisation va dans les
+    # DEUX SENS — une quantite changee a la main dans le kit entre au besoin
+    # matiere, et le controle des quantites la nommera comme saisie a la
+    # main, ce qui est voulu.
+    #
+    # LE KIT DEBIT N'EST PAS ENCORE EN MTO : les routes viendront avec le
+    # changement qui coupe l'approvisionnement a la confirmation de la
+    # commande. Les poser maintenant ferait naitre un SECOND OF de debit —
+    # celui du MTO, en plus de celui que le lot genere —, et les memes
+    # barres seraient consommees deux fois. D'ici la, l'OF de debit reste
+    # celui du lot et la nomenclature du kit n'est qu'une liste, exacte et
+    # synchronisee.
+    #
+    # Deux champs : fma_kit_affaire sur l'article, fma_est_ligne_affaire sur
+    # la ligne de devis. Un bouton « Recalculer l'affaire » sur le devis.
+    # Aucun champ renomme ni supprime : les exports Power BI ne bougent pas,
+    # mais ils comptent desormais une ligne « _AFF » a 0 € par affaire
+    # Chantier — une mesure qui additionne les quantites pour compter les
+    # menuiseries doit l'ecarter.
+    # 1.120.11 : l'ecran article ancrait son marqueur de kit sur route_ids,
+    # qui n'appartient pas a la vue formulaire standard (c'est `stock` qui
+    # l'ajoute par son propre heritage). L'xpath ne trouvait rien : ParseError
+    # a la mise a jour du module, et le build tombait. Ancre sur categ_id,
+    # comme sqlite_connector le fait deja.
+    # 19.0.1.120.12 : Chantier : les menuiseries ne sont plus stockables, la ligne d'affaire ne se livre plus,
+    # et « Generer les OF » cree les deux OF depuis les nomenclatures des kits.
+    # 1.120.13 : Chantier — les OF de debit et d'assemblage SUIVENT la
+    # nomenclature de leur kit. Odoo marque « nomenclature modifiee » mais
+    # n'agit pas, et ne voit pas le phantom : on recale pour de bon.
+    # 1.120.14 : le repli de datation des operations passe lui aussi par
+    # bypass_duration_calculation, sinon Odoo 19 jette la fin du cycle
+    # (cf. mrp_capacity_planning 1.1.2, qui porte le correctif principal).
+    # 1.120.15 : le chainage debit/assemblage lit le delai de securite dans
+    # mrp_capacity_planning au lieu d'en garder sa propre copie a 6
+    # (cf. mrp_capacity_planning 1.1.3, qui porte le correctif).
+    "version": "19.0.1.120.15",
     "category": "Manufacturing",
     "summary": "Mise en lot des menuiseries : commerce (devis) -> production (OF debit + OF assemblage)",
     "description": """
@@ -189,6 +341,9 @@ Voir README.md pour le detail du parametrage.
         # (fma_atelier), fin macro forcee (mrp_capacity_planning).
         "custom",
         "fma_atelier",
+        # Porte fma_ligne_production et fma_site_production sur la commande,
+        # que l'affectation d'atelier et le lot lisent desormais.
+        "sqlite_connector",
         "mrp_capacity_planning",
         # Porte l'ecran d'ordonnancement que la vue ci-dessous etend.
         "fma_mrp_ordonnancement",
@@ -221,8 +376,10 @@ Voir README.md pour le detail du parametrage.
         "data/ir_sequence.xml",
         "data/ir_cron.xml",
         "data/product_data.xml",
+        "data/fma_atelier_ligne_data.xml",
         "views/fma_lot_fabrication_views.xml",
         "views/sale_order_views.xml",
+        "views/product_template_views.xml",
         "views/mrp_production_views.xml",
         "views/stock_picking_lot_views.xml",
         "views/purchase_order_views.xml",

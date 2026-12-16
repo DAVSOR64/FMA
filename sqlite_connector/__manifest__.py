@@ -53,6 +53,32 @@
     # vitrage, un panneau est systematiquement pose en atelier. Le repli
     # donnait deja chariot, mais en journalisant une non-conformite
     # « (vide) » par panneau et par import, la ou le vide est la norme.
+    # 1.22.0 : la commande porte sa LIGNE DE PRODUCTION, Chantier ou Diffus.
+    # LOGIKAL va emettre 3, 4 et 5 dans UserInteger2 : les memes sites qu'en
+    # 0, 1, 2 — La Regrippiere, Cholet-Beaupreau, La Remaudiere — mais sur la
+    # ligne Diffus. Le decodage vit dans models/ligne_production.py, sans
+    # dependance Odoo, pour que le connecteur et le pivot de
+    # fma_pricer_import lisent la meme table. Le defaut est « diffus » et il
+    # n'y a PAS de migration de l'historique : les commandes existantes
+    # restent en Diffus, le Chantier se declare.
+    # 1.23.0 : le connecteur decode les six valeurs de UserInteger2 et pose
+    # la ligne sur la commande. Les deux endroits qui lisaient 0/1/2 passent
+    # par decoder_user_integer2 : `address` est identique a avant pour
+    # 0/1/2, et vaut LRE/CBM/REM pour 3/4/5 au lieu de rester vide — ce qui
+    # aurait fait basculer toute affaire Diffus en ACIER / F2M / La
+    # Remaudiere. Une valeur hors table garde le comportement actuel
+    # (`address` vide) mais est desormais journalisee. L'ecriture sur la
+    # commande ne pose jamais de valeur vide : un fichier sans
+    # REPORTVARIABLES laisse la ligne inchangee.
+    # 1.24.0 : nouvel encodage de UserInteger2, arrete le 30/11/2026, et le
+    # SITE de production est garde sur la commande. La table n'est pas
+    # reguliere -- 0 LRE/Diffus, 1 CBM/Chantier, 2 REM/Chantier, 3
+    # LRE/Chantier, 4 CBM/Diffus, 5 REM/Diffus -- et un test la garde valeur
+    # par valeur. Consequence connue : les fichiers CBM (1) et REM (2)
+    # existants seront lus en Chantier s'ils sont reimportes ; l'historique
+    # n'est pas repris (decision du 29/11/2026). Le nouveau champ
+    # fma_site_production n'a PAS de defaut : en l'absence du fichier, c'est
+    # l'etiquette commerciale qui dit le site, comme avant.
     # 1.21.1 : deux clients homonymes ne font plus echouer l'import. Le
     # rapprochement se fait par le NOM : quand deux fiches le portent,
     # `filtered` rendait deux enregistrements et la lecture de `part.id`
@@ -60,16 +86,33 @@
     # lequel des deux etait en cause (SAV A26-12-10852, 04/12/2026). On
     # retient le premier et on le journalise : un doublon de fiche se
     # corrige sur les fiches, pas en refusant d'importer.
-    "version": "19.0.1.21.2",
+    # 1.24.2 : BASCULE PROD DU 12/2026. Le site et la ligne de production
+    # (UserInteger2) arrivent en production avec leurs deux champs et leur
+    # vue ; sans montee de version, Odoo.sh ne mettrait pas le module a
+    # jour et fma_lot_fabrication, qui en depend desormais, tomberait sur
+    # des champs absents.
+    # 1.24.2 ET NON 1.21.3 : la pre-prod etait deja numerotee 1.24.1, et le
+    # report du correctif d'import du 15/12 l'avait redescendue a 1.21.2.
+    # Un 1.21.3 aurait mis la production a jour (installee en 1.21.2) mais
+    # serait reste SOUS la base de pre-prod : celle-ci n'aurait plus jamais
+    # rien pris. Une seule lignee de numeros a partir d'ici.
+    "version": "19.0.1.24.2",
     "description": """
 
     """,
     # « purchase » : la destination du vitrage lue dans LOGIKAL decide
     # de la commande d'achat, voir models/purchase_order.py.
-    "depends": ["mail", "sale", "product", "purchase", "stock"],
+    # sale_stock est declare pour que SA vue soit chargee — donc appliquee —
+    # avant la notre : c'est lui qui pose warehouse_id sur le formulaire de
+    # commande, et notre xpath s'y ancre. Il s'installe de toute facon des que
+    # sale et stock sont la, mais une dependance implicite n'ordonne rien.
+    "depends": [
+        "mail", "sale", "product", "purchase", "stock", "sale_stock",
+    ],
     "data": [
         "views/sqlite_connector.xml",
         "views/product_views.xml",
+        "views/sale_order_views.xml",
         "security/ir.model.access.csv",
     ],
     "installable": True,

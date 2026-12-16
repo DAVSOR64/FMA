@@ -45,13 +45,17 @@ class FmaLotFabrication(models.Model):
         seconde. Son etiquette porte le numero de l'ordre en code-barres,
         faute de numero de serie, et sort la premiere du paquet : le debit
         precede l'assemblage, l'ordre du paquet suit celui de l'atelier.
+
+        EN LIGNE CHANTIER, LE PAQUET FAIT DEUX ETIQUETTES. Il n'y a qu'un
+        ordre d'assemblage — celui de l'affaire — et il ne porte pas de
+        menuiserie a lui : l'affaire se declare d'un bloc.
         """
         self.ensure_one()
         ordres = self._fma_assemblages()
         if not ordres:
             raise UserError(_(
                 "Le lot %s n'a pas encore d'ordre d'assemblage : générez "
-                "les OF, ce sont eux qui posent les numéros de série.",
+                "les OF, ce sont eux qui portent les étiquettes.",
                 self.display_name))
         debit = self.production_ids.filtered(
             lambda p: p.lot_production_type == "debit" and p.state != "cancel")

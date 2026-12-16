@@ -3,6 +3,8 @@ import logging
 from datetime import timedelta
 from odoo import models, fields
 
+from .mrp_production import JOURS_SECURITE_LIVRAISON
+
 _logger = logging.getLogger(__name__)
 
 
@@ -75,7 +77,9 @@ class SaleOrder(models.Model):
 
             for mo in productions:
                 try:
-                    mo.compute_macro_schedule_from_sale(order, security_days=6)
+                    mo.compute_macro_schedule_from_sale(
+                        order,
+                        security_days=JOURS_SECURITE_LIVRAISON)
                     _logger.info("OF %s planifié avec succès", mo.name)
                 except Exception as e:
                     _logger.exception("Erreur planification OF %s : %s", mo.name, str(e))

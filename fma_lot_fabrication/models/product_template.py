@@ -50,6 +50,22 @@ CLASSE_PAR_NATURE = {
 class ProductProduct(models.Model):
     _inherit = "product.product"
 
+    def _fma_est_vitrage_ou_panneau(self):
+        """Un remplissage : vitrage OU panneau.
+
+        LE CLASSEMENT DE L'ARTICLE FAIT FOI, pas la table d'ou il vient. Le
+        pricer separe les vitrages a l'import sur ``comp.kind == "glass"``,
+        une donnee du FICHIER : elle ne dit rien d'un article qu'on relit
+        plus tard dans une nomenclature. C'est _fma_classe_matiere qui
+        tranche alors — categorie, famille, sous-famille —, et « Vitrage »
+        comme « Panneaux » y donnent « remplissage ».
+
+        Sert a l'affaire Chantier : un remplissage se pose sur l'affaire, et
+        n'entre donc pas dans le KIT Assemblage.
+        """
+        self.ensure_one()
+        return self._fma_classe_matiere() == "remplissage"
+
     def _fma_classe_matiere(self):
         """Ce qu'est l'article pour le magasin : ``"quincaillerie"``,
         ``"profile"`` ou ``"remplissage"`` (vitrage, panneau).

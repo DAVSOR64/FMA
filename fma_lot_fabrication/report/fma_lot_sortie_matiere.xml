@@ -48,8 +48,11 @@
                    t-value="lot._quincaillerie_par_article(casiers)"/>
                 <t t-set="besoin_complet"
                    t-value="lot._besoin_matiere_complet(profiles, prefab)"/>
+                <!-- Ne servait qu'au pave 2, retire du document : inutile
+                     de parcourir les casiers pour personne.
                 <t t-set="par_repere"
                    t-value="lot._quincaillerie_par_repere(casiers)"/>
+                -->
                 <!-- Le chantier : le numero d'affaire et le rang du lot ne
                      disent pas de quel chantier il s'agit. -->
                 <t t-set="projet" t-value="lot._projet_du_lot()"/>
@@ -126,6 +129,14 @@
                             aucun composant.
                         </p>
 
+                        <!-- PAVE 2 RETIRE DU DOCUMENT, a la demande du metier
+                             (09/12/2026). La quincaillerie par repere ne sort
+                             plus : le pave 1 donne le besoin du lot, et la
+                             page suivante la liste par article, qui est celle
+                             que le magasin suit. Garde en commentaire, et non
+                             supprime : le pave est pret a reparaitre d'un
+                             seul geste si l'atelier le redemande.
+
                         <h4 class="mt-4">2 — Quincaillerie par repère</h4>
                         <p class="text-muted">
                             Un bloc par casier, dans l'ordre où le magasin les garnit.
@@ -168,6 +179,7 @@
                             Aucune quincaillerie : les ordres du lot ne portent que des
                             profilés, des vitrages ou des panneaux.
                         </p>
+                        -->
                     </div>
                 </t>
 

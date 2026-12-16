@@ -23,6 +23,16 @@ import os
 import re
 import sqlite3
 
+# LE SEUL IMPORT ODOO DE CE FICHIER, ET IL EST ASSUME. La table de decodage de
+# UserInteger2 doit etre LA MEME que celle du connecteur historique : deux
+# lecteurs du meme fichier qui concluraient l'inverse l'un de l'autre sur la
+# ligne de production seraient pires que pas de ligne du tout. Le module
+# importe ne depend lui-meme de rien — c'est un dictionnaire et une fonction —
+# et sqlite_connector est une dependance declaree de ce module.
+from odoo.addons.sqlite_connector.models.ligne_production import (
+    decoder_user_integer2,
+)
+
 from .schema import Bar, Component, Cut, Lot, Menuiserie, Operation, Quotation
 
 #: Nom donne au lot regroupant les positions hors lot (eco-contribution,
@@ -241,6 +251,34 @@ def _site(con):
     return (row[0] or "").strip() if row else ""
 
 
+def _site_et_ligne(con):
+    """``(site, ligne)`` de production : (« LRE », « chantier »), ou deux vides.
+
+    Meme variable que le site de fabrication — ``UserInteger2`` sous le noeud
+    « UserVars » — et meme table de decodage que le connecteur historique. Les
+    deux lecteurs du meme fichier doivent conclure la meme chose : importer la
+    table depuis ``sqlite_connector`` plutot que la recopier est ce qui le
+    garantit.
+
+    ``SubNode`` est ecrit comme dans ``_site`` : SQLite ne distingue pas la
+    casse des identifiants, mais autant que les deux requetes se ressemblent.
+
+    Vide quand la table ou la ligne manque : un export ancien ne doit pas
+    faire echouer l'import pour une variable d'entete.
+    """
+    try:
+        row = con.execute(
+            "select SValue from REPORTVARIABLES"
+            " where SubNode = 'UserVars' and FieldName = 'UserInteger2'"
+            " limit 1"
+        ).fetchone()
+    except Exception:
+        return ("", "")
+    if not row:
+        return ("", "")
+    return decoder_user_integer2(row[0])
+
+
 def _profils_connus(con):
     """Les codes que LOGIKAL declare PROFILES pour cette affaire.
 
@@ -407,6 +445,7 @@ def _parse(con, source, site_defaut=""):
     # de charge homonymes : il choisit la TABLE DES TEMPS. Lire une affaire
     # F2M avec la table FMA lui fabrique un vitrage qu'elle n'a pas.
     quo.site = _site(con) or (site_defaut or "")
+    quo.site_production, quo.ligne = _site_et_ligne(con)
 
     suppliers = _suppliers(con)
 
@@ -718,17 +757,24 @@ def _attach_bars(con, quo, lots, suppliers, profils=frozenset()):
         if profils and (code or "").strip() not in profils:
             continue
         phases = bar_phases.get(bar_id) or set()
-        if len(phases) != 1:
-            # Barre non rattachable (saisie manuelle, longueur speciale) ou
-            # partagee : on ne l'affecte a aucun lot.
-            if not phases:
-                orphans += 1
-            continue
-        lot = lots.get(next(iter(phases)))
-        if lot is None:
+        if not phases:
+            # Barre non rattachable (saisie manuelle, longueur speciale) : on
+            # ne l'affecte a aucun lot.
             orphans += 1
             continue
-        lot.bars.append(
+        if len(phases) == 1:
+            lot = lots.get(next(iter(phases)))
+            if lot is None:
+                orphans += 1
+                continue
+            destination = lot.bars
+        else:
+            # Barre PARTAGEE entre phases : aucun lot ne la porte, mais on la
+            # garde de cote. Une affaire Chantier reunit ses phases en un seul
+            # lot et la reprend ; en Diffus, bars_per_lot fait refuser le
+            # fichier comme avant.
+            destination = quo.bars_partagees
+        destination.append(
             Bar(
                 code=(code or "").strip(),
                 ref_fichier=(ref_fichier or "").strip(),

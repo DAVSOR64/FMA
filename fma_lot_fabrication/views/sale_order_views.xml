@@ -31,6 +31,22 @@
                 <field name="is_lotable" column_invisible="1"/>
                 <field name="qty_lot" optional="hide" string="Lotie"/>
                 <field name="qty_to_lot" optional="hide" string="A lotir"/>
+                <!-- La ligne qui porte ce que l'affaire Chantier fabrique.
+                     Colonne optionnelle : en Diffus, elle est toujours
+                     fausse et n'apprend rien. -->
+                <field name="fma_est_ligne_affaire" optional="hide"
+                       readonly="1"/>
+            </xpath>
+
+            <!-- RECALCULER L'AFFAIRE SANS REFAIRE L'IMPORT. Sert apres une
+                 correction du besoin matiere, ou quand la nomenclature
+                 d'une menuiserie a bouge. Chantier seulement : en Diffus,
+                 il n'y a ni produit d'affaire ni kits. -->
+            <xpath expr="//button[@name='action_confirm']" position="before">
+                <button name="action_fma_recalculer_affaire" type="object"
+                        string="Recalculer l'affaire"
+                        invisible="fma_ligne_production != 'chantier'"
+                        help="Réécrit le produit de l'affaire, le KIT Débit et le KIT Assemblage d'après les nomenclatures des menuiseries et le besoin matière du lot. Les ordres non démarrés suivent."/>
             </xpath>
 
         </field>

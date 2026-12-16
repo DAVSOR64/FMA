@@ -14,7 +14,7 @@ quincaillerie arrive, dans le transfert d'origine ou dans son reliquat.
 """
 import logging
 
-from odoo import _, fields, models
+from odoo import _, api, fields, models
 from odoo.exceptions import UserError
 
 _logger = logging.getLogger(__name__)
@@ -45,6 +45,146 @@ class StockPicking(models.Model):
         store=True,
         index="btree_not_null",
     )
+
+    # NON STOCKE, ET C'EST VOULU. Il depend de l'etat d'OF qui vivent leur
+    # vie ailleurs : un champ stocke serait faux des qu'un OF se termine, et
+    # aucun @api.depends ne rattrape cela proprement. Non stocke, il est
+    # recalcule a chaque ouverture du bon — le seul moment ou on le lit.
+    fma_expedition_bloquee = fields.Boolean(
+        string="Affaire Chantier non assemblée",
+        compute="_compute_fma_expedition_bloquee",
+        help="L'affaire de la ligne Chantier dont ce bon sort la "
+        "marchandise n'a pas son ordre d'assemblage terminé.",
+    )
+
+    @api.depends("state", "move_ids.sale_line_id.order_id.fma_ligne_production")
+    def _compute_fma_expedition_bloquee(self):
+        for picking in self:
+            if picking.state in ("done", "cancel"):
+                picking.fma_expedition_bloquee = False
+                continue
+            picking.fma_expedition_bloquee = bool(
+                picking._fma_assemblages_bloquants()
+                or picking._fma_commandes_sans_assemblage())
+
+    # ------------------------------------------------------------------
+    # Chantier : on n'expedie pas une affaire qui n'est pas assemblee
+    # ------------------------------------------------------------------
+    def button_validate(self):
+        """Refuse d'expedier une affaire Chantier non assemblee.
+
+        POURQUOI UN GARDE-FOU, ET PAS UN STOCK. En Chantier, les menuiseries
+        sont NON STOCKEES (cf. pricer_chantier._chantier_rendre_vendable) :
+        leur bon de livraison est pret des la confirmation, puisqu'il n'y a
+        aucun stock a attendre. C'etait le but — un article stockable que
+        plus rien ne fabrique laisse un bon en attente pour l'eternite. Mais
+        « toujours disponible » voudrait aussi dire « expediable avant
+        d'avoir ete fabrique ». D'ou ce controle : ce qui autorise le depart,
+        ce n'est pas un stock, c'est l'OF D'ASSEMBLAGE DE L'AFFAIRE TERMINE.
+
+        Le Diffus n'est pas concerne : ses menuiseries sont stockables et
+        c'est leur OF qui les met en stock.
+        """
+        if not self.env.context.get("fma_forcer_expedition"):
+            for picking in self:
+                bloquants = picking._fma_assemblages_bloquants()
+                # DEUX CAS BLOQUENT, et il faut les deux : un OF d'assemblage
+                # qui n'est pas termine, et une affaire qui n'en a aucun —
+                # « Generer les OF » n'a pas ete lance. Ne tester que le
+                # premier laisserait partir l'affaire la moins avancee.
+                if bloquants or picking._fma_commandes_sans_assemblage():
+                    raise UserError(picking._fma_message_expedition(bloquants))
+        return super().button_validate()
+
+    def action_fma_expedier_quand_meme(self):
+        """Expedie malgre l'affaire non assemblee. Reserve a l'Inventaire.
+
+        Il y a des cas legitimes : une affaire livree en plusieurs fois, un
+        OF ferme a la main apres coup, un depannage. Mais c'est une decision
+        qui se prend en connaissance de cause, pas un clic de plus dans le
+        flux : d'ou le groupe « Inventaire / Administrateur », et la note
+        posee dans le fil du bon.
+        """
+        self.ensure_one()
+        if not self.env.user.has_group("stock.group_stock_manager"):
+            raise UserError(_(
+                "Seul un administrateur de l'inventaire peut expédier une "
+                "affaire Chantier dont l'assemblage n'est pas terminé."))
+        bloquants = self._fma_assemblages_bloquants()
+        if bloquants or self._fma_commandes_sans_assemblage():
+            self.message_post(body=_(
+                "Expédition forcée par %(qui)s alors que l'assemblage de "
+                "l'affaire n'est pas terminé (%(ofs)s).",
+                qui=self.env.user.display_name,
+                ofs=", ".join(bloquants.mapped("name")) or _("aucun OF")))
+        return self.with_context(fma_forcer_expedition=True).button_validate()
+
+    def _fma_assemblages_bloquants(self):
+        """Les OF d'assemblage d'affaire qui empechent ce depart.
+
+        Rend un recordset VIDE quand rien ne s'oppose au depart. Un
+        recordset vide ne dit pas « tout va bien » a lui seul : quand une
+        commande Chantier n'a AUCUN OF d'assemblage, c'est qu'on n'a pas
+        encore genere les OF, et ce cas bloque aussi — il est signale par
+        ``_fma_commandes_sans_assemblage()``, que le message relaie.
+        """
+        self.ensure_one()
+        bloquants = self.env["mrp.production"].browse()
+        for commande in self._fma_commandes_chantier():
+            lot = commande._fma_lot_affaire()
+            if not lot:
+                continue
+            assemblages = lot.production_assembly_ids.filtered(
+                lambda p: p.fma_of_affaire and p.state != "cancel")
+            bloquants |= assemblages.filtered(lambda p: p.state != "done")
+        return bloquants
+
+    def _fma_commandes_chantier(self):
+        """Les commandes Chantier dont ce bon de livraison sort la marchandise."""
+        self.ensure_one()
+        if self.picking_type_id.code != "outgoing":
+            return self.env["sale.order"].browse()
+        commandes = self.move_ids.sale_line_id.order_id
+        return commandes.filtered(
+            lambda o: o.fma_ligne_production == "chantier")
+
+    def _fma_commandes_sans_assemblage(self):
+        """Les commandes Chantier dont l'OF d'assemblage n'existe pas encore."""
+        self.ensure_one()
+        manquantes = self.env["sale.order"].browse()
+        for commande in self._fma_commandes_chantier():
+            lot = commande._fma_lot_affaire()
+            if not lot:
+                manquantes |= commande
+                continue
+            vivants = lot.production_assembly_ids.filtered(
+                lambda p: p.fma_of_affaire and p.state != "cancel")
+            if not vivants:
+                manquantes |= commande
+        return manquantes
+
+    def _fma_message_expedition(self, bloquants):
+        """Le refus, dit en clair : quelle affaire, quel OF, et ou en est-il."""
+        self.ensure_one()
+        details = []
+        for ordre in bloquants:
+            details.append(_(
+                "l'OF d'assemblage %(of)s de l'affaire n'est pas terminé "
+                "(état : %(etat)s)",
+                of=ordre.display_name,
+                etat=dict(ordre._fields["state"].selection).get(
+                    ordre.state, ordre.state)))
+        for commande in self._fma_commandes_sans_assemblage():
+            details.append(_(
+                "l'affaire %(cde)s n'a pas encore d'OF d'assemblage : "
+                "lancez « Générer les OF » sur son lot",
+                cde=commande.name))
+        return _(
+            "Cette expédition appartient à une affaire de la ligne Chantier, "
+            "et l'affaire n'est pas assemblée :\n\n%(details)s\n\n"
+            "Terminez l'OF d'assemblage avant d'expédier. Un administrateur "
+            "de l'inventaire peut passer outre avec « Expédier quand même ».",
+            details="\n".join("- %s" % d for d in details))
 
     def action_imprimer_besoin_matiere_lot(self):
         """Le besoin matiere du lot, depuis le transfert.

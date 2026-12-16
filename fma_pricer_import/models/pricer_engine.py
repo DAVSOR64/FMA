@@ -33,7 +33,7 @@ from odoo.addons.sqlite_connector.ref_logikal import (
     ref_logikal,
 )
 
-from ..pivot import logikal, techdesign, techdesign_order
+from ..pivot import fusion, logikal, techdesign, techdesign_order
 
 _logger = logging.getLogger(__name__)
 
@@ -174,6 +174,60 @@ class FmaPricerEngine(models.AbstractModel):
             return ""
         return ""
 
+    def _contexte_import(self, order, quotation):
+        """Le contexte que tout l'import partage, lu une fois sur le fichier.
+
+        Extrait d'apply pour que la nomenclature de l'affaire -- ligne
+        Chantier, cf. pricer_chantier.py -- travaille avec EXACTEMENT le meme
+        contexte que les positions. Sans lui, elle resoudrait les postes de
+        charge sans savoir le site et le besoin de debit sans savoir les
+        longueurs de barre : deux faux silencieux.
+        """
+        return {
+            # A DEFAUT DE SITE DANS LE FICHIER, L'ETIQUETTE DE LA COMMANDE.
+            # REPORTVARIABLES manque a certains exports, et une affaire sans
+            # site laissait les postes homonymes departages par l'ordre
+            # alphabetique : « Debit F2M » l'emportait systematiquement sur
+            # « Debit FMA », et le « Site pricer » renseigne par le metier
+            # n'etait jamais consulte. L'etiquette commerciale porte la meme
+            # information — c'est deja elle qui choisit l'entrepot et
+            # l'atelier.
+            "fma_site": quotation.site or self._etiquette_site(order),
+            # A defaut d'offre dans le fichier — le chiffrage TechDesign n'en
+            # porte pas —, le numero du devis fait l'affaire : c'est le prefixe
+            # des references d'articles, celui-la meme sur lequel la resolution
+            # du vitrage restreint ses candidats.
+            "fma_affaire": quotation.project.get("offer_no") or (order.name or ""),
+            # Meme regle que pour les lignes de devis : le pricer qui n'a pas
+            # de redacteur doit creer lui-meme les articles qui lui manquent.
+            # TOUJOURS VRAI depuis que le connecteur cree lui aussi sans
+            # condition. Attendre le redacteur avait un sens tant qu'il
+            # finissait toujours par poser l'article ; ce n'etait pas le
+            # cas quand le fournisseur lui manquait, et le lot restait
+            # bloque sur un article que personne n'allait creer. Creer
+            # ici ne fabrique pas de doublon : _creer_article cherche
+            # d'abord la reference, a la convention du connecteur.
+            "fma_creer_articles": True,
+            # Longueur de barre par profile, relevee sur le plan de coupe de
+            # l'affaire. C'est elle qui permet d'exprimer un besoin en metres
+            # dans une unite qui compte des barres.
+            "fma_longueurs_barres": self._longueurs_de_barre(quotation),
+            # Seconde source de longueur, pour les articles que LOGIKAL ne
+            # decoupe pas : le conditionnement d'achat. Cf. _quantite_debit,
+            # qui ne s'en sert que pour CONFRONTER l'unite de l'article, et
+            # jamais pour diviser un besoin.
+            "fma_conditionnements": dict(quotation.conditionnements or {}),
+            # L'unite que le FICHIER declare, par reference : « m » ou
+            # « pce ». Elle dit si un article se compte en pieces ou en
+            # longueur, la ou le moteur le devinait du fait que LOGIKAL
+            # l'avait decoupe.
+            "fma_unites_fichier": dict(quotation.unites or {}),
+            # La longueur d'UNE piece, pour les articles livres en longueur
+            # qu'Odoo tient a la piece : c'est la conversion piece <-> metre,
+            # et elle est propre a chaque article.
+            "fma_longueurs_unitaires": dict(quotation.longueurs_unitaires or {}),
+        }
+
     def apply(self, order, quotation):
         """Applique un chiffrage pivot a un devis.
 
@@ -193,49 +247,41 @@ class FmaPricerEngine(models.AbstractModel):
         # articles crees par le connecteur — vitrages en tete, qui portent la
         # position « A » dans toutes les affaires.
         self = self.with_context(
-            # A DEFAUT DE SITE DANS LE FICHIER, L'ETIQUETTE DE LA COMMANDE.
-            # REPORTVARIABLES manque a certains exports, et une affaire sans
-            # site laissait les postes homonymes departages par l'ordre
-            # alphabetique : « Debit F2M » l'emportait systematiquement sur
-            # « Debit FMA », et le « Site pricer » renseigne par le metier
-            # n'etait jamais consulte. L'etiquette commerciale porte la meme
-            # information — c'est deja elle qui choisit l'entrepot et
-            # l'atelier.
-            fma_site=quotation.site or self._etiquette_site(order),
-            # A defaut d'offre dans le fichier — le chiffrage TechDesign n'en
-            # porte pas —, le numero du devis fait l'affaire : c'est le prefixe
-            # des references d'articles, celui-la meme sur lequel la resolution
-            # du vitrage restreint ses candidats.
-            fma_affaire=quotation.project.get("offer_no") or (order.name or ""),
-            # Meme regle que pour les lignes de devis : le pricer qui n'a pas
-            # de redacteur doit creer lui-meme les articles qui lui manquent.
-            # TOUJOURS VRAI depuis que le connecteur cree lui aussi sans
-            # condition. Attendre le redacteur avait un sens tant qu'il
-            # finissait toujours par poser l'article ; ce n'etait pas le
-            # cas quand le fournisseur lui manquait, et le lot restait
-            # bloque sur un article que personne n'allait creer. Creer
-            # ici ne fabrique pas de doublon : _creer_article cherche
-            # d'abord la reference, a la convention du connecteur.
-            fma_creer_articles=True,
-            # Longueur de barre par profile, relevee sur le plan de coupe de
-            # l'affaire. C'est elle qui permet d'exprimer un besoin en metres
-            # dans une unite qui compte des barres.
-            fma_longueurs_barres=self._longueurs_de_barre(quotation),
-            # Seconde source de longueur, pour les articles que LOGIKAL ne
-            # decoupe pas : le conditionnement d'achat. Cf. _quantite_debit,
-            # qui ne s'en sert que pour CONFRONTER l'unite de l'article, et
-            # jamais pour diviser un besoin.
-            fma_conditionnements=dict(quotation.conditionnements or {}),
-            # L'unite que le FICHIER declare, par reference : « m » ou
-            # « pce ». Elle dit si un article se compte en pieces ou en
-            # longueur, la ou le moteur le devinait du fait que LOGIKAL
-            # l'avait decoupe.
-            fma_unites_fichier=dict(quotation.unites or {}),
-            # La longueur d'UNE piece, pour les articles livres en longueur
-            # qu'Odoo tient a la piece : c'est la conversion piece <-> metre,
-            # et elle est propre a chaque article.
-            fma_longueurs_unitaires=dict(quotation.longueurs_unitaires or {}),
-        )
+            **self._contexte_import(order, quotation))
+        # LA LIGNE DE PRODUCTION, QUAND LE FICHIER LA PORTE.
+        # Jamais de valeur vide : un export sans REPORTVARIABLES, ou un
+        # chiffrage TechDesign — qui ne connait pas cette notion — laisse
+        # `quotation.ligne` vide, et ecrire ce vide ferait repasser en Diffus
+        # une affaire declaree Chantier. On n'ecrit que du renseigne, et
+        # seulement si cela change quelque chose : sinon le fil de la
+        # commande se remplirait d'un message a chaque reimport.
+        if quotation.ligne and order.fma_ligne_production != quotation.ligne:
+            order.fma_ligne_production = quotation.ligne
+            libelles = dict(order._fields["fma_ligne_production"].selection)
+            order.message_post(body=_(
+                "Import pricer : ligne de production « %s ».",
+                libelles.get(quotation.ligne, quotation.ligne),
+            ))
+        # LE SITE DE PRODUCTION, meme regle et meme source. Il ne remplace
+        # pas `quotation.site` (FMA / F2M), qui departage les postes de
+        # charge homonymes : ce sont deux notions differentes tirees de deux
+        # endroits differents du fichier.
+        if (quotation.site_production
+                and order.fma_site_production != quotation.site_production):
+            order.fma_site_production = quotation.site_production
+            sites = dict(order._fields["fma_site_production"].selection)
+            order.message_post(body=_(
+                "Import pricer : site de production « %s ».",
+                sites.get(quotation.site_production,
+                          quotation.site_production),
+            ))
+
+        # CHANTIER : UN SEUL LOT POUR L'AFFAIRE. Avant les controles, parce
+        # que la reunion des phases rend exploitables les barres partagees
+        # entre elles, que _check_bars_usable refuserait sinon. La ligne vient
+        # d'etre posee sur la commande juste au-dessus.
+        if order.fma_ligne_production == "chantier":
+            self._reunir_lots_chantier(order, quotation)
         self._check_offer_matches(order, quotation)
         self._check_bars_usable(order, quotation)
 
@@ -432,6 +478,66 @@ class FmaPricerEngine(models.AbstractModel):
     # ------------------------------------------------------------------
     # Controles
     # ------------------------------------------------------------------
+    def _reunir_lots_chantier(self, order, quotation):
+        """Reunit les phases du fichier en un seul lot : celui de l'affaire.
+
+        La ligne Chantier fabrique une affaire d'un bloc — un OF de debit et un
+        OF d'assemblage —, donc un lot. Seules les phases qui fabriquent sont
+        reunies ; les lots fictifs (eco-contribution, transport) restent a part
+        et sont ecartes plus loin comme avant.
+
+        La cle du lot ne depend PAS du fichier : « <commande>-CHANTIER ». Un
+        reimport retrouve ainsi le meme lot, quelle que soit la phase que
+        LOGIKAL a nommee cette fois. Une affaire deja lotie autrement — en
+        Diffus, en plusieurs lots — n'est pas reprise en silence : on refuse,
+        et c'est au bureau d'etudes d'annuler ces lots.
+        """
+        fabriques = [
+            lot for lot in quotation.lots
+            if any(m.is_manufactured for m in lot.menuiseries)
+        ]
+        autres = [lot for lot in quotation.lots if lot not in fabriques]
+        cle = "%s-CHANTIER" % (order.name or "")
+
+        existants = self.env["fma.lot.fabrication.line"].search(
+            [("order_id", "=", order.id)]
+        ).lot_id.filtered(
+            lambda l: l.state != "cancel" and l.pricer_lot_key != cle
+        )
+        if existants:
+            raise UserError(_(
+                "L'affaire %(commande)s est en ligne Chantier, mais elle est "
+                "deja lotie en %(nb)s lot(s) : %(lots)s.\n\n"
+                "En Chantier, l'affaire tient en un seul lot. Annulez ces "
+                "lots avant de reimporter.",
+                commande=order.name,
+                nb=len(existants),
+                lots=", ".join(existants.mapped("display_name")),
+            ))
+
+        if not fabriques:
+            return
+        ref = fabriques[0].ref if len(fabriques) == 1 else (order.name or "")
+        unique = fusion.fusionner_lots(
+            fabriques, ref, cle, quotation.bars_partagees)
+        quotation.lots = [unique] + autres
+        if quotation.bars_partagees or len(fabriques) > 1:
+            # Les barres partagees entre phases appartiennent toutes au lot
+            # unique : l'optimisation est exploitable telle quelle.
+            quotation.bars_per_lot = True
+            # L'avertissement « optimisation faite au niveau affaire » n'a
+            # plus d'objet : c'est precisement le cas d'une affaire Chantier.
+            quotation.warnings = [
+                w for w in quotation.warnings
+                if not w.startswith("Optimisation faite au niveau affaire")
+            ]
+            order.message_post(body=_(
+                "Import pricer (Chantier) : %(nb)s phase(s) reunie(s) en un "
+                "seul lot, %(barres)s barre(s) partagee(s) reprise(s).",
+                nb=len(fabriques),
+                barres=len(quotation.bars_partagees),
+            ))
+
     def _check_offer_matches(self, order, quotation):
         """Refuse un fichier chiffre pour un autre devis.
 
@@ -1106,47 +1212,22 @@ class FmaPricerEngine(models.AbstractModel):
             rangs[id(vitrages[index])] = rang
         return rangs
 
-    def _sync_bom(self, product, pivot_line, unchanged=False):
-        """(Re)construit la nomenclature d'une menuiserie.
+    def _resoudre_composants(self, men, product):
+        """Resout les composants d'une menuiserie du fichier.
 
-        Une nomenclature par menuiserie, et non une pour toute l'affaire :
-        1 sous-ensemble debite + la quincaillerie + le vitrage, en quantites
-        **pour un exemplaire**.
+        Rend ``(vitrages, quincaillerie, issues)`` : les vitrages en
+        ``[(article, qty)]`` -- ils entrent tels quels dans la nomenclature
+        de l'assemblage --, la quincaillerie en ``[(article, qty, uom)]``
+        -- elle part dans le kit --, et les manques en libelles.
+
+        ``product`` est l'article qui COMPOSE : un composant ne peut pas
+        etre lui, Odoo refuserait la nomenclature pour cycle.
+
+        Extraite de _sync_bom pour servir deux fois : une menuiserie du
+        Diffus, et chacune des menuiseries d'une affaire Chantier, dont les
+        composants se cumulent sur une seule nomenclature d'affaire.
         """
-        men = pivot_line.menuiserie
-        issues = []
-        # La nomenclature de la menuiserie doit dire ce QU'ELLE EST, en
-        # entier. Les ordres de fabrication en prennent ensuite chacun leur
-        # part ; c'est a eux de se partager le travail, pas a la nomenclature
-        # de se laisser amputer.
-        #
-        #   <ref>     : la menuiserie — l'ensemble debite, le kit
-        #               quincaillerie, le vitrage, et les operations
-        #               d'usinage, de montage et de vitrage ;
-        #   <ref>-DEB : l'ensemble debite — les operations Debit et CU. Ses
-        #               barres ne sont pas ici : elles viennent du plan de
-        #               coupe du lot, ou une meme barre sert plusieurs
-        #               menuiseries. Une nomenclature ne sait pas dire cela ;
-        #               fma.lot.material.line, si ;
-        #   <ref>-QUI : le kit quincaillerie — la quincaillerie, en phantom :
-        #               Odoo l'eclate dans l'OF d'assemblage. Le kit reste un
-        #               regroupement nomme pour les editions du magasin, mais
-        #               plus rien ne le fabrique.
-        #
-        # L'ensemble debite avait ete retire d'ici, a l'epoque ou le lot
-        # ajoutait a chaque OF d'assemblage un ensemble debite GENERIQUE : on
-        # le consommait alors deux fois. Depuis que chaque ligne de lot porte
-        # le sien (product_debit_id), _add_debit_component retrouve le meme
-        # article et ne l'ajoute pas une seconde fois. La cause a disparu, la
-        # ligne revient.
-        components = []
-        quincaillerie = []
-
-        debit = self._debit_product(product)
-        kit = self._quincaillerie_product(product)
-        components.append((debit, 1.0))
-        components.append((kit, 1.0))
-
+        vitrages, quincaillerie, issues = [], [], []
         # Creation autorisee pour les pricers sans redacteur : LOGIKAL a son
         # connecteur, qui cree deja articles et vitrages avant l'import. Pour
         # les autres, un composant introuvable doit etre cree ici, sans quoi la
@@ -1212,7 +1293,7 @@ class FmaPricerEngine(models.AbstractModel):
                     issues.append(probleme)
                 continue
             if comp.kind == "glass":
-                components.append((found, comp.qty))
+                vitrages.append((found, comp.qty))
                 continue
 
             # EN PIECES OU EN LONGUEUR : C'EST LE FICHIER QUI LE DIT.
@@ -1240,7 +1321,71 @@ class FmaPricerEngine(models.AbstractModel):
                 if probleme and probleme not in issues:
                     issues.append(probleme)
 
+        return vitrages, quincaillerie, issues
+
+    def _bom_pour_recherche(self):
+        """mrp.bom pour retrouver une nomenclature existante.
+
+        EN CHANTIER SEULEMENT, les archivees comptent. Les nomenclatures des
+        menuiseries y sont archivees apres ecriture : sans ce contexte, le
+        reimport d'une affaire ne retrouverait pas l'archivee et en creerait
+        une neuve a chaque passage. Le calcul resterait juste — _fma_bom_de
+        prend la plus recente — mais la base enflerait sans fin.
+
+        EN DIFFUS, RIEN NE CHANGE, et c'est voulu : aucune nomenclature n'y
+        est archivee par nous. Une affaire repassee de Chantier en Diffus
+        doit d'ailleurs retrouver une nomenclature ACTIVE, donc neuve ; la
+        rouvrir ici la laisserait archivee, et plus rien ne la fabriquerait.
+        """
         Bom = self.env["mrp.bom"].sudo()
+        if self.env.context.get("fma_chantier"):
+            Bom = Bom.with_context(active_test=False)
+        return Bom
+
+    def _sync_bom(self, product, pivot_line, unchanged=False):
+        """(Re)construit la nomenclature d'une menuiserie.
+
+        Une nomenclature par menuiserie, et non une pour toute l'affaire :
+        1 sous-ensemble debite + la quincaillerie + le vitrage, en quantites
+        **pour un exemplaire**.
+        """
+        men = pivot_line.menuiserie
+        # La nomenclature de la menuiserie doit dire ce QU'ELLE EST, en
+        # entier. Les ordres de fabrication en prennent ensuite chacun leur
+        # part ; c'est a eux de se partager le travail, pas a la nomenclature
+        # de se laisser amputer.
+        #
+        #   <ref>     : la menuiserie — l'ensemble debite, le kit
+        #               quincaillerie, le vitrage, et les operations
+        #               d'usinage, de montage et de vitrage ;
+        #   <ref>-DEB : l'ensemble debite — les operations Debit et CU. Ses
+        #               barres ne sont pas ici : elles viennent du plan de
+        #               coupe du lot, ou une meme barre sert plusieurs
+        #               menuiseries. Une nomenclature ne sait pas dire cela ;
+        #               fma.lot.material.line, si ;
+        #   <ref>-QUI : le kit quincaillerie — la quincaillerie, en phantom :
+        #               Odoo l'eclate dans l'OF d'assemblage. Le kit reste un
+        #               regroupement nomme pour les editions du magasin, mais
+        #               plus rien ne le fabrique.
+        #
+        # L'ensemble debite avait ete retire d'ici, a l'epoque ou le lot
+        # ajoutait a chaque OF d'assemblage un ensemble debite GENERIQUE : on
+        # le consommait alors deux fois. Depuis que chaque ligne de lot porte
+        # le sien (product_debit_id), _add_debit_component retrouve le meme
+        # article et ne l'ajoute pas une seconde fois. La cause a disparu, la
+        # ligne revient.
+        components = []
+
+        debit = self._debit_product(product)
+        kit = self._quincaillerie_product(product)
+        components.append((debit, 1.0))
+        components.append((kit, 1.0))
+
+        vitrages, quincaillerie, issues = self._resoudre_composants(
+            men, product)
+        components.extend(vitrages)
+
+        Bom = self._bom_pour_recherche()
         bom = Bom.search(
             [
                 ("product_tmpl_id", "=", product.product_tmpl_id.id),
@@ -1391,7 +1536,7 @@ class FmaPricerEngine(models.AbstractModel):
         if not operations and not lignes:
             return missing
 
-        Bom = self.env["mrp.bom"].sudo()
+        Bom = self._bom_pour_recherche()
         bom = Bom.search(
             [
                 ("product_tmpl_id", "=", debit.product_tmpl_id.id),
@@ -1814,7 +1959,7 @@ class FmaPricerEngine(models.AbstractModel):
             for (item, uom), qty in merged.items()
             if qty
         ]
-        Bom = self.env["mrp.bom"].sudo()
+        Bom = self._bom_pour_recherche()
         # Sans filtre sur le type : une nomenclature posee « normal » par un
         # import precedent doit basculer en phantom, pas cohabiter avec elle.
         bom = Bom.search(
@@ -2277,6 +2422,13 @@ class FmaPricerEngine(models.AbstractModel):
         # A26-03-01194/1. Compare a lui-meme, l'ecart d'un lot auquel
         # personne n'a touche est exactement zero.
         lot._figer_repere_nomenclatures()
+        # LE KIT DEBIT SUIT LE BESOIN MATIERE. En Chantier, l'OF de debit
+        # nait de la nomenclature du KIT Debit : si elle ne porte pas les
+        # memes barres que le besoin matiere, l'atelier couperait autre chose
+        # que ce que le magasin sort. Au premier import, le kit n'existe pas
+        # encore — _fma_sync_affaire_chantier l'ecrira en entier a la fin de
+        # apply() — et la methode passe son chemin sans rien dire.
+        lot._fma_sync_kit_debit()
         self._sync_lot_cuts(lot, lot_pivot, sale_lines)
         self._set_lot_debit_product(lot)
         # UN MANQUE, UNE LIGNE. Les manques sont accumules menuiserie par

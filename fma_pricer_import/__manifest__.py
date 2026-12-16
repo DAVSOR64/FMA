@@ -144,6 +144,23 @@
     # x_tranche -- qui vaut 0 sur cette commande, alors que son nom dit « /2 ».
     # On rebatissait « A26-03-01167/0_F8.5 - TR7 » quand l'article s'appelle
     # « A26-03-01167/2_F8.5 - TR7 ». Le nom est desormais essaye tel quel.
+    # 1.61.0 : le pivot lit la LIGNE DE PRODUCTION dans UserInteger2 et la
+    # pose sur la commande. C'est l'import Pricer qui cree les lots : sans
+    # cette lecture, il ne saurait pas distinguer une affaire Chantier d'une
+    # affaire Diffus. La table de decodage est importee de sqlite_connector
+    # et non recopiee — deux lecteurs du meme fichier ne doivent pas pouvoir
+    # conclure l'inverse l'un de l'autre. Jamais de valeur vide ecrite :
+    # TechDesign ne porte pas cette notion et laisse la ligne inchangee.
+    # 1.62.0 : le pivot rend le SITE en plus de la ligne — _ligne devient
+    # _site_et_ligne — et le moteur le pose sur la commande, selon la meme
+    # regle : jamais de valeur vide, et seulement si elle change. A ne pas
+    # confondre avec Quotation.site (« FMA » / « F2M »), qui departage les
+    # postes de charge homonymes et ne bouge pas.
+    # 1.63.0 : ligne Chantier, un seul lot par affaire. Les phases du fichier
+    # sont reunies avant toute ecriture (pivot/fusion.py), sous la cle
+    # « <commande>-CHANTIER », et les barres partagees entre phases y sont
+    # reprises au lieu de faire refuser le fichier. Une affaire deja lotie
+    # autrement est refusee : annuler ses lots d'abord. Diffus inchange.
     # 1.60.5 : le besoin matiere du lot est DATE. L'OF de debit et les
     # achats ne lisent jamais la nomenclature de debit — ils suivent
     # l'onglet Besoin matiere, ecrit a l'import depuis le plan de coupe. Une
@@ -185,22 +202,26 @@
     # NOTE DE NUMEROTATION : la consigne prevoyait 1.60.5, deja pris par la
     # branche fix-nomenclature-debit (1.60.5 a 1.60.8). On passe au-dessus
     # pour que les deux lignees puissent fusionner dans n'importe quel ordre.
+    # 1.63.1 : numero de livraison, sur CETTE lignee, des deux chantiers
+    # repris de main — « nomenclatures de debit modifiees » et « manques
+    # d'import sur le devis ». Leurs numeros d'origine (1.60.5 a 1.60.10)
+    # sont tous INFERIEURS au 1.63.0 deja en base ici : les reprendre tels
+    # quels ne jouerait aucune mise a jour, et la migration de
+    # date_besoin_matiere ne serait jamais franchie. Le repertoire de
+    # migration est donc renomme en 19.0.1.63.1 : une migration ne se joue
+    # qu'au passage de SON numero, et ce numero differe d'une branche a
+    # l'autre.
     # 1.60.10 : l'action imbriquee dans la notification d'import incomplet
     # porte « views ». Rendue telle quelle par la notification, elle n'est
     # pas normalisee comme l'est une action rendue par un bouton : sans ce
     # couple, le client lit `undefined.map` et l'import s'arrete sur
-    # « Cannot read properties of undefined (reading 'map') ». Partie en
-    # urgence avec le correctif des clients homonymes.
-    # 1.60.11 : numero de livraison de tout ce qui precede depuis 1.60.5 —
-    # le besoin matiere date, les nomenclatures de debit modifiees, le
-    # bouton de reprise et le blocage de la generation. Ces entrees ont ete
-    # ecrites avant que « manques sur le devis » (1.60.9) puis le correctif
-    # d'urgence (1.60.10) ne partent sur main. Un numero INFERIEUR a celui
-    # deja en base ne joue AUCUNE mise a jour : le code arriverait sans sa
-    # colonne date_besoin_matiere, et la migration ne serait jamais
-    # franchie. D'ou ce bond, et le repertoire de migration renomme en
-    # 19.0.1.60.11 — une migration ne se joue qu'au passage de SON numero.
-    # 1.60.12 : reprise des nomenclatures de debit — les profiles supprimes
+    # « Cannot read properties of undefined (reading 'map') ».
+    # 1.63.2 : reprise sur cette lignee du correctif d'urgence parti en
+    # production (1.60.10 la-bas) : l'action imbriquee dans la notification
+    # d'import incomplet porte « views ». Sans elle, le client lit
+    # `undefined.map` et l'import s'arrete — constate sur cette staging le
+    # 04/12/2026.
+    # 1.63.3 : reprise des nomenclatures de debit — les profiles supprimes
     # sont retires, et le bouton reste disponible avant l'OF de debit.
     # Deux trous du premier correctif, constates sur A24-01-00212/2 :
     #   - un profile RETIRE d'une nomenclature n'y figure plus, donc la
@@ -214,7 +235,7 @@
     #     ecriture ulterieure repousse apres la modification. Il est
     #     desormais offert des que la reprise a un sens : lot vivant, pas
     #     encore d'OF de debit.
-    # 1.60.13 : « Generer les OF » reprend les nomenclatures de debit tout
+    # 1.63.4 : « Generer les OF » reprend les nomenclatures de debit tout
     # seul. Le metier corrige les nomenclatures puis genere : le bouton
     # intermediaire etait une etape de plus, et le blocage qui l'imposait
     # reposait sur une detection PAR DATES qui se trompe sur les lots
@@ -224,7 +245,7 @@
     # poste quand rien ne bouge : sinon le fil du lot deviendrait illisible.
     # Une nomenclature illisible n'arrete plus la generation — elle est
     # signalee, et on continue.
-    # 1.60.14 : un profile RETIRE des nomenclatures quitte le besoin
+    # 1.63.5 : un profile RETIRE des nomenclatures quitte le besoin
     # matiere en entier. On n'en retranchait que les barres ENTIERES que ses
     # metres liberaient, et la barre entamee restait : juste quand une
     # nomenclature raccourcit — la scie a toujours besoin de cette barre —,
@@ -232,21 +253,35 @@
     # FZ16561 gardaient ainsi une barre chacun sur A24-01-00212/2. Plus rien
     # a mesurer pour retirer : une longueur de barre inconnue n'arrete plus
     # le retrait.
-    # 1.60.15 : une nomenclature de debit QUI MANQUE n'est plus lue comme
-    # une nomenclature vide. Les deux rendaient le meme resultat — aucun
-    # metre —, et ce silence valait « ces profiles ont ete retires » : un lot
-    # dont aucune menuiserie n'avait de nomenclature de debit perdait TOUT
-    # son besoin matiere, et son OF de debit naissait sans une barre. Depuis
-    # que la reprise tourne a chaque « Generer les OF » (1.60.13), le seul
-    # bouton suffisait a le vider. Trois cas donnaient ce silence, et aucun
-    # ne vaut un retrait : le lot saisi a la main ou importe avant que le
-    # lien vers l'ensemble debite n'existe, la nomenclature supprimee ou
-    # archivee, et la ligne Chantier — ou la menuiserie ne fabrique plus
-    # rien et ou c'est l'affaire qui porte la nomenclature. Ils sont
-    # desormais NOMMES dans le fil du lot, et aucun retrait n'a lieu : meme
-    # arbitrage que pour une ligne illisible, une barre en trop se voit au
-    # magasin, une barre manquante arrete la scie.
-    # 1.60.16 : le NOMBRE DE BARRES se recalcule sur le total, et non par
+    # 1.63.6 : LIGNE CHANTIER — l'affaire est le produit fabrique, pas la
+    # menuiserie. Les lignes de menuiseries perdent leurs routes et leur
+    # nomenclature est archivee : elles ne declenchent plus rien, elles se
+    # vendent, s'expedient et se facturent. Elles restent STOCKABLES, sans
+    # quoi elles perdraient leurs numeros de serie, donc les etiquettes et
+    # les casiers de l'atelier. Une ligne nouvelle porte l'affaire —
+    # « <commande>_AFF », fabrique MTO, quantite 1, prix 0 — avec UNE
+    # nomenclature qui cumule tous les composants et tous les temps de
+    # l'affaire, et donc deux ordres : un de debit, un d'assemblage. Meme
+    # forme que le Diffus (_AFF / _AFF-DEB / _AFF-QUI), pour que le lot n'ait
+    # rien de nouveau a apprendre. Voir models/pricer_chantier.py.
+    #
+    # _sync_bom est inchangee dans son resultat : la resolution des
+    # composants d'une menuiserie en sort dans _resoudre_composants, pour
+    # servir aussi au cumul de l'affaire.
+    # 1.63.7 : une nomenclature de debit QUI MANQUE n'est plus lue comme une
+    # nomenclature vide. Les deux rendaient le meme resultat — aucun metre —,
+    # et ce silence valait « ces profiles ont ete retires » : un lot dont
+    # aucune menuiserie n'avait de nomenclature de debit perdait TOUT son
+    # besoin matiere, et son OF de debit naissait sans une barre. Depuis que
+    # la reprise tourne a chaque « Generer les OF » (1.60.13), le seul bouton
+    # suffisait a le vider. C'est ce qui est arrive a la LIGNE CHANTIER des
+    # la 1.63.6 : la menuiserie n'y fabrique plus rien, sa nomenclature est
+    # archivee, et le lot lisait ce silence comme un retrait. Deux autres cas
+    # le donnaient deja : le lot saisi a la main ou importe avant que le lien
+    # vers l'ensemble debite n'existe, et la nomenclature supprimee par
+    # erreur. Tous sont desormais NOMMES dans le fil du lot, et aucun
+    # retrait n'a lieu.
+    # 1.63.8 : le NOMBRE DE BARRES se recalcule sur le total, et non par
     # increment. On ajoutait a ce qu'on avait les barres qu'il fallait pour
     # l'ECART seul, sans regarder ce qui restait de libre dans la derniere
     # barre deja comptee : 13 m tiennent dans 3 barres de 6,50 m — 19,50 m
@@ -260,7 +295,7 @@
     # n'a pas bouge garde ses barres telles que le pricer les a posees —
     # chute du nesting comprise. Des que la nomenclature bouge, ce plan ne
     # vaut plus, et le quotient est la seule mesure dont on dispose.
-    # 1.60.17 : L'IMPORT CREE LUI-MEME LES PROFILES QUI LUI MANQUENT, aux
+    # 1.64.0 : L'IMPORT CREE LUI-MEME LES PROFILES QUI LUI MANQUENT, aux
     # regles de sqlite_connector. Le partage des taches datait d'avant les
     # lots : le connecteur creait les articles depuis AllArticles /
     # AllProfiles, l'import n'avait qu'a les retrouver. Les lots ont ajoute
@@ -289,7 +324,32 @@
     #
     # Et un manque ne s'ecrit plus qu'une fois : il etait repete par
     # menuiserie, 74 lignes pour 14 faits.
-    # 1.60.18 : les barres partent du plan de coupe LOGIKAL et ne bougent
+    # 1.65.0 : UNE MENUISERIE DE CHANTIER N'EST PLUS SUIVIE A
+    # L'EXEMPLAIRE. Le numero de serie est fait pour le Diffus, ou l'atelier
+    # declare menuiserie par menuiserie : une ligne de quatre donne un OF de
+    # quatre, et sans suivi, declarer la premiere obligerait a creer un
+    # reliquat de trois. Chaque exemplaire garde ainsi son identite, son
+    # etiquette et son casier, jusqu'au SAV. C'est sqlite_connector qui pose
+    # ce suivi a la creation de l'article, sans savoir sur quelle ligne de
+    # production l'affaire tombera.
+    #
+    # LE CHANTIER DECLARE L'AFFAIRE D'UN BLOC : deux ordres, un debit et un
+    # assemblage, et deux etiquettes. Plus personne ne scanne un exemplaire,
+    # donc plus rien ne lisait ces numeros — et Odoo en exigeait pourtant un
+    # par menuiserie a la cloture de l'OF d'affaire, puisque ses co-produits
+    # sont suivis comme leurs articles. Autant de numeros poses, et autant
+    # d'etiquettes imprimees, pour personne. L'import retire donc le suivi
+    # au meme endroit qu'il retire les routes et archive la nomenclature :
+    # _chantier_rendre_vendable, par ou passe chaque menuiserie de chaque
+    # import de Chantier.
+    #
+    # ODOO PEUT REFUSER le changement — des exemplaires numerotes deja en
+    # stock. L'import ne tombe pas pour autant : c'est note au journal,
+    # l'article garde son suivi, et l'OF d'affaire posera ses numeros comme
+    # avant (il ne le fait que pour les articles qui en reclament). Les deux
+    # etiquettes sortent dans les deux cas : elles ne dependent plus des
+    # numeros.
+    # 1.65.1 : les barres partent du plan de coupe LOGIKAL et ne bougent
     # que de l'ecart des nomenclatures de debit par rapport a leur etat a
     # l'import. Fin du recalcul complet, qui confondait l'arrondi des
     # nomenclatures avec une modification (A26-03-01194/1 : 12 → 10 barres).
@@ -331,8 +391,15 @@
     # « Comparer aux nomenclatures de debit » : il poste le tableau de ce que
     # la generation fera — barres LOGIKAL, ecart, barres apres ajustement —
     # et n'ecrit plus rien. L'ajustement, lui, tourne a « Generer les OF ».
+    #
+    # UNE MIGRATION ACCOMPAGNE CETTE VERSION — migrations/19.0.1.65.1 — pour
+    # retablir les lots que la reprise avait recalcules et poser le repere
+    # sur tous les lots vivants. Elle porte le numero de CETTE lignee : sur
+    # main, la meme migration vit en 19.0.1.60.18. Une migration ne se joue
+    # qu'au franchissement de son numero, et un repertoire portant le numero
+    # de l'autre branche ne serait jamais lu.
     # cf. docs/pilotage/regle-barres-lot.md
-    # 1.60.19 : LOGIKAL DIT 12, ODOO MET 12. Une nomenclature de debit
+    # 1.65.2 (= 1.60.19 sur main) : LOGIKAL DIT 12, ODOO MET 12. Une nomenclature de debit
     # intacte ne laissait plus la quantite du moment : elle remet la base
     # LOGIKAL. Essai en prod du 10/12 sur A26-03-01194/1 : OF supprimes et
     # regeneres, toujours 10 barres de TGY1202 pour 12 — le besoin avait ete
@@ -340,23 +407,54 @@
     # les lots dont l'OF de debit etait sorti. La migration 1.60.19 remet la
     # base depuis le fil de TOUS les lots recalcules, et le bouton « Remettre
     # l'OF de débit au niveau LOGIKAL » complete un OF deja sorti.
-    # 1.60.20 : LA BASE EST RELUE DANS LE FICHIER LOGIKAL, avant chaque
+    # BASCULE PROD DU 12/2026 : les migrations 1.63.1, 1.65.1 et 1.65.2 de
+    # la pre-prod sont RETIREES du depot. La production les a deja jouees
+    # sous les numeros 1.60.11, 1.60.18 et 1.60.19, et elle passe de
+    # 1.60.22 a 1.65.8 : Odoo aurait rejoue les trois. La 1.65.1 reposerait
+    # le repere des nomenclatures « a l'etat du jour » sur tous les lots
+    # vivants et effacerait les ecarts saisis depuis le 10/12.
+    # 1.65.3 (= 1.60.20 sur main) : LA BASE EST RELUE DANS LE FICHIER LOGIKAL, avant chaque
     # generation et par la migration. La 1.60.19 relisait le fil des lots,
     # mais Odoo y avait ECHAPPE le HTML des rapports : aucun article n'etait
     # reconnu, rien n'etait remis (A26-03-01194/1 toujours a 10 pour 12). Le
     # fichier, lui, est ce que LOGIKAL a calcule. Les rapports sont desormais
     # postes en HTML (Markup).
-    # 1.60.21 : la lecture du fichier LOGIKAL saute un enregistrement dont
+    # 1.65.4 (= 1.60.21 sur main) : la lecture du fichier LOGIKAL saute un enregistrement dont
     # le fichier n'est pas une base SQLite (vide, absent du filestore) et
     # prend l'import precedent ; plus de trace d'erreur dans update.log.
-    # 1.60.22 : LA MIGRATION 1.60.20 EST RETIREE. Elle relisait le fichier
+    # 1.65.5 : CHANTIER — L'IMPORT GARDE LES NOMENCLATURES DES MENUISERIES
+    # comme sources, et n'ecrit plus l'affaire lui-meme.
+    #
+    # CE QUI CHANGE VRAIMENT. En Chantier, l'import n'ecrivait plus aucune
+    # nomenclature de menuiserie : il se contentait de desarmer l'article.
+    # Une affaire importee en Chantier n'avait donc AUCUNE trace Odoo de ce
+    # que ses menuiseries demandent, et toute reprise exigeait de redeposer
+    # le fichier. Elles sont desormais ecrites comme en Diffus — « <ref> »,
+    # « <ref>-DEB », « <ref>-QUI » — PUIS archivees : elles ne fabriquent
+    # rien, mais les kits de l'affaire s'en nourrissent.
+    #
+    # L'affaire elle-meme (article, kits, nomenclatures, ligne de devis) est
+    # ecrite par sale.order._fma_sync_affaire_chantier(), dans
+    # fma_lot_fabrication : elle agrege des donnees Odoo et peut donc tourner
+    # HORS IMPORT, ce qui rend le bouton « Recalculer l'affaire » possible.
+    # Pres de 290 lignes de ce module disparaissent avec ce deplacement.
+    #
+    # Les manques remontent par le chemin normal, celui du Diffus : on les
+    # recalculait a part, avec un article arbitraire, donc avec les mauvais
+    # postes de charge.
+    #
+    # Le besoin matiere pousse le KIT Debit a chaque ecriture — l'import, et
+    # l'ajustement des barres a « Generer les OF ».
+    # 1.65.6 : LA MIGRATION 1.65.3 EST RETIREE. Elle relisait le fichier
     # LOGIKAL de TOUS les lots vivants et gardait chaque devis parse dans un
-    # cache jamais vide : la memoire du worker y passait. Un worker tue ne
-    # laisse aucun traceback, d'ou un build rouge sans rien dans les logs.
-    # Le code de relecture reste (appele depuis un bouton, il ne lit qu'un
-    # lot a la fois, sans cache) ; seule la boucle de masse part. Elle sera
-    # reecrite bornee, et la reparation des barres passera par la.
-    "version": "19.0.1.60.22",
+    # cache jamais vide : la memoire du worker y passait, et un worker tue ne
+    # laisse aucun traceback — d'ou des builds rouges sans trace depuis le
+    # 10/12. Le code de relecture reste (il ne lit qu'un lot a la fois) ;
+    # la migration sera reecrite bornee, fichier par fichier, une fois le
+    # build vert.
+    # 19.0.1.65.7 : Chantier : les menuiseries deviennent NON STOCKEES et perdent aussi la route
+    # d'achat. Stockables, leur livraison attendait un stock que plus rien ne produisait.
+    "version": "19.0.1.65.8",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """

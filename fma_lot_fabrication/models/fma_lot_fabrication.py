@@ -36,6 +36,7 @@ non par le chainage parent/enfant natif d'Odoo.
 import base64
 import io
 import logging
+import math
 import re
 from datetime import timedelta
 
@@ -44,6 +45,13 @@ import xlsxwriter
 from odoo import Command, _, api, fields, models
 from odoo.exceptions import UserError, ValidationError
 from odoo.tools import float_compare, float_is_zero
+
+# mrp_capacity_planning est une dependance declaree de ce module : le
+# delai de securite y est defini une fois, et nous le lisons la plutot
+# que d'en garder une copie qui divergerait au premier reglage.
+from odoo.addons.mrp_capacity_planning.models.mrp_production import (
+    JOURS_SECURITE_LIVRAISON,
+)
 
 _logger = logging.getLogger(__name__)
 
@@ -623,6 +631,175 @@ class FmaLotFabrication(models.Model):
         return self.env["purchase.order"].create(
             candidats[0]._fma_vals_bon_lot())
 
+    def _parts_par_lot(self, ligne):
+        """``{id de lot: quantite}`` du besoin que cette ligne d'achat sert.
+
+        On descend le chainage depuis les mouvements que l'appro a designes
+        sur la ligne, jusqu'aux composants des ordres de fabrication — c'est
+        eux, et eux seuls, qui disent a quel lot un besoin appartient.
+
+        La profondeur est celle de ``_lignes_achat_du_lot`` : en fabrication a
+        deux etapes, l'achat vise la COLLECTE, qui alimente ensuite les
+        composants de chaque ordre.
+        """
+        self.ensure_one()
+        parts = {}
+        vus = set()
+        a_voir = ligne.move_dest_ids
+        for _niveau in range(self.PROFONDEUR_ACHAT):
+            a_voir = a_voir.filtered(lambda m: m.id not in vus)
+            if not a_voir:
+                break
+            vus |= set(a_voir.ids)
+            for move in a_voir:
+                ordre = move.raw_material_production_id
+                lot = ordre.lot_fabrication_id if ordre else False
+                if lot:
+                    parts[lot.id] = parts.get(lot.id, 0.0) + move.product_uom_qty
+            a_voir = a_voir.move_dest_ids
+        return parts
+
+    def _scinder_achats_partages(self, lignes):
+        """Extrait de chaque ligne d'achat partagee la part de CE lot.
+
+        LE PROBLEME. L'appro natif fusionne les besoins qu'il ne sait pas
+        distinguer : meme article, meme fournisseur, meme date. Or au moment
+        ou les ordres sont confirmes, les trois lots d'une affaire portent des
+        besoins rigoureusement identiques — la planification n'intervient
+        qu'APRES. Odoo les fond donc en UNE ligne d'achat et UN mouvement de
+        collecte. Mesure sur A26-11-10613 : une ligne de 22 pieces servant
+        6 + 8 + 8 sur trois lots, posee sur le bon du premier lot.
+        ``_fusionner_achats_du_lot`` deplace des lignes entre bons, il ne sait
+        pas en couper une en trois : la quincaillerie restait groupee quand
+        les profiles, eux, se repartissaient.
+
+        EN 19.0 IL N'Y A PAS DE LEVIER NATIF. ``procurement.group`` a disparu,
+        et ``stock.move.group_id`` avec lui (cf. _fusionner_sorties_matiere) :
+        on ne peut plus demander a Odoo d'ouvrir un bon par lot. On coupe donc
+        nous-memes.
+
+        CE QUI EST COUPE, ET CE QUI NE L'EST PAS. La ligne d'achat, oui. Le
+        mouvement de collecte, non : il est unique et mutualise, et le
+        decouper serait de la chirurgie sur la chaine d'appro. Les morceaux
+        gardent donc le meme mouvement aval — plusieurs receptions alimentant
+        un besoin commun, ce qu'Odoo sait faire.
+
+        SEUL L'ACHAT A LA COMMANDE EST CONCERNE. Un article suivi en stock est
+        servi depuis le stock ; son bon d'achat est un reapprovisionnement, et
+        il n'appartient a aucun lot. Meme test que ``_verifier_appro_debit`` :
+        la route MTO sur l'article, et ``procure_method`` sur le mouvement.
+
+        LE TOTAL ACHETE NE BOUGE PAS. Chaque lot arrondit sa part au-dessus
+        sur ce qui RESTE de la ligne, et le dernier emporte le reliquat :
+        6 pieces reparties sur 6/8/8 donnent 2, 2 et 2 — des entiers, et
+        toujours six. Arrondir chaque part independamment aurait fait acheter
+        huit pieces pour en servir six.
+        """
+        self.ensure_one()
+        Ligne = self.env["purchase.order.line"]
+        retenues = Ligne.browse()
+        for ligne in lignes:
+            try:
+                retenues |= self._scinder_une_ligne_achat(ligne)
+            except Exception:  # noqa: BLE001 — trace, pas de blocage
+                _logger.exception(
+                    "Scission de la ligne d'achat %s pour le lot %s",
+                    ligne.id, self.name)
+                retenues |= ligne
+        return retenues
+
+    def _scinder_une_ligne_achat(self, ligne):
+        """La part de CE lot sur ``ligne``, extraite si elle est partagee."""
+        self.ensure_one()
+        if ligne.order_id.state not in ("draft", "sent"):
+            return ligne
+        if not ligne.move_dest_ids:
+            return ligne
+
+        # DEJA ATTRIBUEE A UN AUTRE LOT : c'est une part qu'on a deja
+        # decoupee, et elle ne se recoupe pas. Sans cette garde le deuxieme
+        # lot taillait dans la part du premier : les morceaux gardent le meme
+        # mouvement aval, donc chaque lot les revendique tous. On la rend
+        # VIDE, et non telle quelle : elle n'appartient pas a ce lot, elle n'a
+        # rien a faire sur son bon.
+        if ligne.lot_fabrication_id and ligne.lot_fabrication_id != self:
+            return self.env["purchase.order.line"].browse()
+
+        # Achat a la commande seulement — cf. l'en-tete.
+        mto = self.env.ref(
+            "stock.route_warehouse0_mto", raise_if_not_found=False)
+        if not mto or mto not in ligne.product_id.route_ids:
+            return ligne
+        if not ligne.move_dest_ids.filtered(
+                lambda m: m.procure_method == "make_to_order"):
+            return ligne
+
+        parts = self._parts_par_lot(ligne)
+        if self.id not in parts:
+            return ligne
+
+        # LE PRORATA SE CALCULE SUR LES LOTS QUI RESTENT A SERVIR, et non sur
+        # tous. Les morceaux deja decoupes gardent le meme mouvement aval :
+        # _parts_par_lot continue donc de voir les trois lots, meme quand deux
+        # ont deja leur part. En divisant par le besoin total, le dernier lot
+        # ne prenait qu'une fraction de ce qui restait et laissait derriere
+        # lui un reliquat que plus personne ne revendiquait.
+        #
+        # Un lot est servi s'il existe deja une part a son nom sur ce meme
+        # besoin. Quand je suis le dernier, la ligne me revient ENTIERE : il
+        # n'y a plus personne avec qui la partager.
+        Ligne = self.env["purchase.order.line"]
+        servis = set(Ligne.search([
+            ("product_id", "=", ligne.product_id.id),
+            ("move_dest_ids", "in", ligne.move_dest_ids.ids),
+            ("lot_fabrication_id", "!=", False),
+        ]).mapped("lot_fabrication_id").ids) - {self.id}
+        restants = {k: v for k, v in parts.items() if k not in servis}
+        total = sum(restants.values())
+        if len(restants) < 2 or not total:
+            return ligne
+        parts = restants
+
+        quantite = ligne.product_qty * parts[self.id] / total
+        # Au-dessus, et en entier : une fraction de piece ne se commande pas.
+        # Le 1e-6 evite qu'une part exactement ronde — 2.0 — ne monte a 3.
+        quantite = float(math.ceil(quantite - 1e-6))
+        if quantite <= 0:
+            return ligne
+        if float_compare(
+                quantite, ligne.product_qty,
+                precision_rounding=0.01) >= 0:
+            # Ma part absorbe toute la ligne : rien a couper, elle est a moi.
+            return ligne
+
+        reste = ligne.product_qty - quantite
+        # LE PRIX ET LA DATE SONT REPOSES EXPLICITEMENT. Changer la quantite
+        # d'une ligne d'achat rejoue le calcul du prix depuis le tarif
+        # fournisseur : une tranche de remise franchie, et les trois morceaux
+        # ne couteraient plus ce que l'acheteur avait negocie. On copie ce
+        # qui etait en place.
+        nouvelle = ligne.copy({
+            "order_id": ligne.order_id.id,
+            "product_qty": quantite,
+            "lot_fabrication_id": self.id,
+            "price_unit": ligne.price_unit,
+            "date_planned": ligne.date_planned,
+            "move_dest_ids": [Command.set(ligne.move_dest_ids.ids)],
+        })
+        # LE RELIQUAT REDEVIENT LIBRE. Il revient aux lots suivants, et
+        # c'est _rattacher_achats qui le leur donnera a leur tour. Le laisser
+        # au nom de ce lot-ci l'aurait fige sur son bon.
+        ligne.write({"product_qty": reste, "lot_fabrication_id": False})
+        self.message_post(body=_(
+            "Achat partagé : %(article)s était commandé en une ligne de "
+            "%(total)s pour %(nb)s lots. %(part)s revient à ce lot, "
+            "%(reste)s reste à répartir sur les autres.",
+            article=ligne.product_id.display_name,
+            total=quantite + reste, nb=len(parts),
+            part=quantite, reste=reste,
+        ))
+        return nouvelle
+
     def _fusionner_achats_du_lot(self):
         """Un bon de commande par lot ET par fournisseur.
 
@@ -681,6 +858,11 @@ class FmaLotFabrication(models.Model):
 
             toutes = self._lignes_achat_du_lot()
             lignes = toutes.filtered(dans_le_lot)
+            # AVANT DE DEPLACER, COUPER. Une ligne qui sert plusieurs lots ne
+            # peut pas etre deplacee vers l'un d'eux sans priver les autres :
+            # on en extrait d'abord la part de ce lot. Le regroupement qui
+            # suit ne voit plus que des lignes qui lui appartiennent.
+            lignes = self._scinder_achats_partages(lignes)
             commandes = lignes.order_id
             if not lignes:
                 self._fma_regrouper_vitrage_chantier(toutes - lignes)
@@ -1139,9 +1321,14 @@ class FmaLotFabrication(models.Model):
     # ------------------------------------------------------------------
     # Contraintes
     # ------------------------------------------------------------------
-    @api.constrains("line_ids", "company_id")
+    @api.constrains("line_ids", "company_id", "fma_ligne_production")
     def _check_max_menuiserie(self):
         for lot in self:
+            # Ligne Chantier : l'affaire tient en un seul lot, quelle que soit
+            # sa taille. Le plafond est une contrainte d'optimisation de debit
+            # du Diffus, pas du Chantier.
+            if lot.fma_ligne_production == "chantier":
+                continue
             maximum = lot.company_id.fma_lot_max_menuiserie
             if not maximum:
                 continue
@@ -1241,13 +1428,59 @@ class FmaLotFabrication(models.Model):
     # ------------------------------------------------------------------
     # Generation des ordres de fabrication
     # ------------------------------------------------------------------
+    devis_confirme = fields.Boolean(
+        string="Commande confirmée",
+        compute="_compute_devis_confirme",
+        help="Au moins une commande du lot est confirmée — ou le lot n'en a "
+        "aucune, parce qu'il a été saisi à la main.",
+    )
+
+    @api.depends("line_ids.order_id.state")
+    def _compute_devis_confirme(self):
+        """Une seule commande confirmee suffit.
+
+        C'est deja la regle de ``sale_order._confirmer_lots`` : un lot peut
+        couvrir plusieurs commandes d'un meme chantier, et la premiere
+        confirmee l'engage. On ne va pas en appliquer une seconde ici.
+
+        UN LOT SANS COMMANDE RESTE LIBRE. Il a ete saisi a la main, il n'y a
+        pas de devis a confirmer, et le bloquer rendrait la saisie manuelle
+        impossible.
+
+        Calcul NON STOCKE : l'export Power BI lit sale.order et le lot
+        colonne par colonne, et une colonne de plus y apparaitrait sans que
+        personne l'ait demandee.
+        """
+        for lot in self:
+            commandes = lot.line_ids.order_id
+            lot.devis_confirme = (
+                not commandes or any(c.state == "sale" for c in commandes))
+
     def action_generate_orders(self):
         """Genere 1 OF Debit + N OF Assemblage pour chaque lot.
 
         Idempotent : les OF deja generes (et non annules) ne sont pas
         recrees, ce qui permet de relancer le bouton apres avoir ajoute une
         menuiserie au lot.
+
+        RIEN NE PART AVANT LA COMMANDE. Le bouton etait visible des l'import,
+        devis non signe : on pouvait lancer des OF et des ACHATS sur un
+        devis. Le controle est ici et pas seulement dans la vue — un bouton
+        masque n'empeche ni une action serveur, ni une autre vue, ni un appel
+        depuis un autre module.
         """
+        a_confirmer = self.filtered(lambda l: not l.devis_confirme)
+        if a_confirmer:
+            lot = a_confirmer[0]
+            raise UserError(_(
+                "Le lot %(lot)s ne peut pas générer ses OF : sa commande "
+                "%(commandes)s n'est pas encore confirmée.\n\n"
+                "Confirmez le devis d'abord : le lot sera confirmé avec lui.",
+                lot=lot.display_name,
+                commandes=", ".join(
+                    lot.line_ids.order_id.mapped("name")) or "—",
+            ))
+
         for lot in self:
             if lot.state == "cancel":
                 raise UserError(
@@ -1261,9 +1494,20 @@ class FmaLotFabrication(models.Model):
                 lot.action_confirm()
 
             deja = lot.production_ids
-            productions = lot._generate_debit_order()
-            debit_cree = productions - deja
-            productions |= lot._generate_assembly_orders()
+
+            # CHANTIER, MODELE DU 10/12/2026 : les deux ordres naissent des
+            # nomenclatures des kits, et non d'un OF de debit sans
+            # nomenclature plus un OF par menuiserie. Les affaires d'avant
+            # gardent l'ancien chemin : leurs ordres sont peut-etre lances.
+            chantier_kits = (lot._est_chantier()
+                             and not lot._chantier_sur_l_ancien_modele())
+            if chantier_kits:
+                productions = lot._chantier_generer_les_deux_of()
+                debit_cree = lot.env["mrp.production"].browse()
+            else:
+                productions = lot._generate_debit_order()
+                debit_cree = productions - deja
+                productions |= lot._generate_assembly_orders()
 
             # Un OF cree reste en brouillon : il ne reserve rien, n'entre pas
             # au planning et n'apparait pas dans le flux atelier. Les OF
@@ -1296,13 +1540,39 @@ class FmaLotFabrication(models.Model):
             lot._rattacher_achats()
             lot._fusionner_achats_du_lot()
 
-            # Apres la confirmation, avant le chainage : la scission cree des
-            # ordres que la planification doit ensuite dater.
-            lot._scinder_assemblages_par_serie()
-            # Apres la scission seulement : elle recopie le texte de la ligne
-            # sur chaque exemplaire, et c'est la quantite de l'ordre qui fait
-            # foi une fois les ordres definitifs.
-            lot._poser_complexite_assemblages()
+            if chantier_kits:
+                # MODELE DU 10/12 : rien de plus. Pas de co-produits —
+                # les menuiseries ne sont plus fabriquees, elles se vendent
+                # et s'expedient —, pas d'absorption, pas de scission. Les
+                # deux ordres portent deja tout ce qu'il faut.
+                lot._chantier_verifier_ateliers()
+            elif lot._est_chantier():
+                # LIGNE CHANTIER : pas de scission par numero de serie. UN
+                # ordre d'assemblage porte toute l'affaire, et les
+                # menuiseries en sortent en co-produits, chacune avec son
+                # numero (cf. fma_lot_chantier.py). Meme place que la
+                # scission : apres la confirmation, avant le chainage.
+                #
+                # LES CO-PRODUITS SE REPOSENT ICI, et c'est la raison d'etre
+                # de ce second appel : tant que l'ordre etait en brouillon,
+                # Odoo reconstruisait ses produits finis des qu'une date ou
+                # une quantite bougeait, et il ne recreait alors que son
+                # article principal. Confirme, il ne les perd plus. La pose
+                # est idempotente — meme precaution que pour les
+                # sous-produits de l'OF de debit, juste au-dessus.
+                lot._chantier_poser_menuiseries(
+                    lot._chantier_ordre_assemblage())
+                # Les affaires importees avant la bascule ont un ordre par
+                # menuiserie : l'absorption tranche leur sort.
+                lot._absorber_assemblages_chantier()
+            else:
+                # Apres la confirmation, avant le chainage : la scission cree
+                # des ordres que la planification doit ensuite dater.
+                lot._scinder_assemblages_par_serie()
+                # Apres la scission seulement : elle recopie le texte de la
+                # ligne sur chaque exemplaire, et c'est la quantite de l'ordre
+                # qui fait foi une fois les ordres definitifs.
+                lot._poser_complexite_assemblages()
 
             lot._planifier_lot()
             # Apres la planification seulement : c'est elle qui pose les dates de
@@ -1852,7 +2122,9 @@ class FmaLotFabrication(models.Model):
             ))
         self.message_post(body="".join(corps))
 
-    def _chainer_debit_et_assemblage(self, security_days=6, fin_forcee=None):
+    def _chainer_debit_et_assemblage(
+            self, security_days=JOURS_SECURITE_LIVRAISON,
+            fin_forcee=None):
         """Planifie le lot : l'assemblage depuis la livraison, le debit avant.
 
         Le retroplanning existe deja dans mrp_capacity_planning, mais il
@@ -2181,6 +2453,45 @@ class FmaLotFabrication(models.Model):
                     return nom
         return ""
 
+    fma_ligne_production = fields.Selection(
+        [
+            ("chantier", "Ligne 1 - Chantier"),
+            ("diffus", "Ligne 2 - Diffus"),
+        ],
+        string="Ligne de production",
+        compute="_compute_fma_ligne_production",
+        store=True,
+        readonly=True,
+        index=True,
+        help="Reprise de la commande du lot. Elle se change sur la "
+        "commande, jamais ici.",
+    )
+
+    @api.depends("line_ids.order_id.fma_ligne_production")
+    def _compute_fma_ligne_production(self):
+        """La ligne de la PREMIERE commande du lot.
+
+        On depend de ``line_ids.order_id`` et non de ``sale_order_ids`` :
+        ce dernier est un calcul NON STOCKE, et Odoo ne sait pas chercher
+        les lots d'une commande au travers — il leve « Cannot convert ... to
+        SQL ». Le chemin par les lignes mene a la meme commande, et il est
+        cherchable.
+
+        Diffus par defaut, comme sur la commande : un lot sans commande ne
+        peut pas etre du Chantier, qui se declare.
+
+        PAS DE GARDE ``"fma_ligne_production" in commande._fields`` ICI.
+        sqlite_connector est une dependance declaree, le champ existe donc
+        toujours. Et surtout, cette garde MENT pendant une mise a jour :
+        elle rendrait « diffus » pour tout le monde, et ce calcul etant
+        STOCKE, la valeur fausse resterait en base sans que rien ne le dise.
+        """
+        for lot in self:
+            commande = lot.line_ids.order_id.sorted("id")[:1]
+            lot.fma_ligne_production = (
+                commande.fma_ligne_production if commande else False
+            ) or "diffus"
+
     def _atelier_par_etiquette(self):
         """L'atelier que l'etiquette de la commande designe.
 
@@ -2200,6 +2511,33 @@ class FmaLotFabrication(models.Model):
         self.ensure_one()
         Atelier = self.env["fma.atelier"]
         reperes = NOM_ATELIER_PAR_ETIQUETTE.get(self._etiquette_commerciale())
+
+        # L'ATELIER PORTE DESORMAIS LA LIGNE : « LRE Chantier », « LRE
+        # Diffus ». C'est par lui que l'atelier voit a quelle ligne un ordre
+        # appartient, et c'est aussi par lui que passent la capacite et les
+        # exports — rien d'autre n'a besoin de changer.
+        #
+        # Le SITE vient de la commande quand le fichier l'a dit
+        # (fma_site_production), sinon de l'etiquette commerciale comme
+        # depuis toujours. La LIGNE vient de la commande, Diffus par defaut.
+        #
+        # RIEN NE CHANGE TANT QUE LES SIX ATELIERS N'EXISTENT PAS : si le
+        # code « SITE-LIGNE » ne designe personne, on retombe mot pour mot
+        # sur la recherche d'avant. C'est ce qui permet de livrer le code
+        # avant que le referentiel ne soit pret.
+        commande = self.sale_order_ids.sorted("id")[:1]
+        site = commande.fma_site_production if commande else False
+        if not site and reperes:
+            site = reperes[0]
+        ligne = (
+            commande.fma_ligne_production if commande else False) or "diffus"
+        if site:
+            precis = Atelier.search(
+                [("code", "=ilike", "%s-%s" % (site, ligne.upper())),
+                 ("company_id", "in", (False, self.company_id.id))], limit=1)
+            if precis:
+                return precis
+
         if not reperes:
             return Atelier
         code, nom = reperes
@@ -3268,7 +3606,19 @@ class FmaLotFabrication(models.Model):
             nombre = max(int(ligne.product_qty or 0), len(du_lot))
             if len(du_lot) < nombre:
                 prevu = self._composants_unitaires(ligne.product_id)
-                du_lot += [("", prevu)] * (nombre - len(du_lot))
+                # LIGNE CHANTIER : les menuiseries sortent de l'OF d'affaire,
+                # leurs numeros y sont poses d'avance. Le casier garde ainsi
+                # le numero de sa menuiserie, comme en Diffus.
+                series = []
+                if not du_lot and ligne.production_id.fma_of_affaire:
+                    series = ligne.production_id.fma_series_menuiserie_ids.filtered(
+                        lambda s: s.product_id == ligne.product_id
+                    ).sorted("name").mapped("name")
+                manque = nombre - len(du_lot)
+                du_lot += [
+                    (series[i] if i < len(series) else "", prevu)
+                    for i in range(manque)
+                ]
 
             for rang, (serie, contenu) in enumerate(du_lot, start=1):
                 for article, qty, uom in contenu:

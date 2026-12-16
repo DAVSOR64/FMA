@@ -608,7 +608,11 @@ class FmaLotFabrication(models.Model):
                         "date_finished": plage["fin"]}
                 if "macro_planned_start" in ot._fields:
                     vals["macro_planned_start"] = plage["debut"]
-                ot.sudo().write(vals)
+                # bypass_duration_calculation : sinon Odoo 19 remplace la fin
+                # du cycle par plan_hours, et recalcule la duree depuis les
+                # dates (cf. mrp_capacity_planning, _write_wo_schedule_debug).
+                ot.sudo().with_context(
+                    bypass_duration_calculation=True).write(vals)
 
         # 3. LA FIN DE L'OF, EN DERNIER — et c'est la tout le correctif.
         #

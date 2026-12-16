@@ -26,6 +26,7 @@
                        decoration-danger="ordo_statut == 'retard'"
                        decoration-warning="ordo_statut == 'attention'"
                        decoration-success="ordo_statut == 'ok'"/>
+                <field name="fma_ligne_production" optional="show"/>
                 <!-- UNE SEULE COLONNE, et c'est le lien. « name » est un
                      texte : dans une liste editable, cliquer dessus ouvre la
                      cellule, et c'est pourtant la colonne qu'on clique en
@@ -134,6 +135,11 @@
         <field name="model">fma.lot.fabrication</field>
         <field name="arch" type="xml">
             <search string="Ordonnancement">
+                <filter name="ordo_chantier" string="Ligne 1 - Chantier"
+                        domain="[('fma_ligne_production', '=', 'chantier')]"/>
+                <filter name="ordo_diffus" string="Ligne 2 - Diffus"
+                        domain="[('fma_ligne_production', '=', 'diffus')]"/>
+                <separator/>
                 <field name="name" string="Lot"/>
                 <field name="partner_id"/>
                 <field name="ordo_commande_id" string="N° d'affaire"/>

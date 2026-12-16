@@ -383,8 +383,76 @@ class WorkorderChargeCache(models.Model):
                 return val
         return False
 
+    def _get_wo_date_end(self, wo):
+        """Fin planifiée de l'opération, ou False.
+
+        C'est la fin du cycle : posée par le moteur des cycles pour les lots
+        (fma_lot_cycle), par le rétroplanning macro pour les autres ordres.
+        """
+        return getattr(wo, 'date_finished', False) or False
+
+    def _repartir_sur_fenetre(self, charge_heures, jours_du_cycle):
+        """Répartit une charge sur les jours d'un cycle, À PARTS ÉGALES.
+
+        ``jours_du_cycle`` est l'ensemble des jours de la fenêtre début →
+        fin — en pratique le ``{jour: heures calendrier}`` du poste, dont
+        seules les CLÉS comptent désormais. Rend ``{jour: heures}``.
+
+        ON TRAVAILLE À CAPACITÉ INFINIE (décision du 10/12/2026). Le tableau
+        ne cherche pas à faire tenir une opération dans les heures
+        disponibles : il dit ce que le cycle exige, et le métier met la
+        capacité en face. Dix-huit heures de montage sur un cycle de deux
+        jours valent donc NEUF HEURES PAR JOUR, même si le poste n'en ouvre
+        que sept — et c'est précisément ce qu'il faut lire.
+
+        AU PRORATA, C'ÉTAIT L'INVERSE. La pondération par les heures
+        calendrier faisait dépendre la charge annoncée de la capacité
+        ouverte : un vendredi à mi-temps recevait la moitié d'un lundi, donc
+        la même opération se lisait différemment selon le calendrier du
+        poste. La capacité était ainsi comptée DEUX FOIS — une fois dans la
+        charge, une fois en face d'elle — et le besoin propre du cycle
+        n'apparaissait nulle part.
+
+        LE DERNIER JOUR REÇOIT LE RESTE. Six heures sur sept jours ne
+        divisent pas juste : c'est le dernier qui absorbe les centièmes, et
+        la somme rendue vaut EXACTEMENT la charge reçue.
+
+        Fonction pure : aucun accès base, pour qu'elle se teste seule.
+        """
+        if not jours_du_cycle or charge_heures <= 0:
+            return {}
+        jours = sorted(jours_du_cycle)
+        part = charge_heures / len(jours)
+
+        repartition, attribue = {}, 0.0
+        for jour in jours[:-1]:
+            repartition[jour] = part
+            attribue += part
+        repartition[jours[-1]] = charge_heures - attribue
+        return repartition
+
     def refresh(self):
-        """Recalcule la charge depuis les workorders actifs - RÉPARTITION JOUR PAR JOUR"""
+        """Recalcule la charge depuis les workorders actifs.
+
+        LA CHARGE SUIT LA FENÊTRE DÉBUT → FIN DE L'OPÉRATION. Six heures de
+        montage sur un cycle de trois jours valent deux heures par jour, et
+        non six heures le premier puis rien. Les tableaux « Capacité vs
+        charge » lisaient six heures au premier jour parce que ce calcul ne
+        regardait que la date de DÉBUT et remplissait ensuite au plus tôt,
+        jusqu'à la capacité de chaque journée.
+
+        CAPACITÉ INFINIE (décision du 10/12/2026). La charge d'une opération
+        est son temps divisé par le nombre de jours de son cycle, posé tel
+        quel — 2 h comme 18 h par jour. Aucun plafond, et aucune pondération
+        par la capacité ouverte : le tableau dit ce que le cycle EXIGE, et le
+        métier met la capacité en face. Un cycle trop court se lit donc dans
+        le rouge, ce qui est le seul moyen de le voir.
+
+        SANS DATE DE FIN, il n'y a pas de cycle : la charge se pose
+        entièrement sur le jour de début. On l'étalait au plus tôt, plafonnée
+        à la capacité de chaque journée — c'était de la capacité finie, et
+        l'opération occupait des jours que personne n'avait planifiés.
+        """
         self.search([]).unlink()
 
         # Odoo 17 : les WOs planifiés ont date_planned_start, pas forcément date_start
@@ -502,40 +570,76 @@ class WorkorderChargeCache(models.Model):
                     })
                     continue
 
-                # RÉPARTITION JOUR PAR JOUR — journées complètes, plafonnées à la capa du calendrier
-                charge_restante = charge_restante_totale
-                jours_tries = sorted(heures_calendrier_par_jour.keys())
+                # LA FENÊTRE DE L'OPÉRATION : début → fin planifiés.
+                #
+                # La fin se lit dans le fuseau du calendrier du poste, comme
+                # les intervalles : les jours de heures_calendrier_par_jour
+                # sont des jours LOCAUX, et comparer une date UTC à ceux-là
+                # décalerait la fenêtre d'un jour en fin de soirée.
+                try:
+                    tz_poste = pytz.timezone(calendar.tz or 'UTC')
+                except Exception:
+                    tz_poste = pytz.UTC
+                date_fin_operation = self._get_wo_date_end(wo)
+                date_fin = False
+                if date_fin_operation:
+                    date_fin = self._to_utc(
+                        date_fin_operation).astimezone(tz_poste).date()
 
-                for jour in jours_tries:
-                    if charge_restante <= 0:
-                        break
+                # LES JOURS DU CYCLE SONT LES JOURS OUVRES DU POSTE, et non
+                # les jours calendaires. Un cycle du vendredi au lundi compte
+                # donc DEUX jours, pas quatre : poser de la charge un
+                # dimanche, ou un jour ferie, afficherait du rouge perpetuel
+                # en face d'une capacite nulle, et le tableau cesserait
+                # d'etre lu. C'est aussi ainsi que le moteur des cycles
+                # compte, en jours ouvres.
+                #
+                # Le calendrier ne sert plus qu'a CELA — dire quels jours
+                # existent. Il ne pondere plus la charge de chaque jour :
+                # cf. _repartir_sur_fenetre.
+                fenetre = {}
+                if date_fin and date_fin >= date_debut:
+                    fenetre = {
+                        jour: heures
+                        for jour, heures in heures_calendrier_par_jour.items()
+                        if date_debut <= jour <= date_fin
+                    }
 
-                    capacite_jour = heures_calendrier_par_jour[jour]
-                    charge_ce_jour = min(charge_restante, capacite_jour)
-
-                    if charge_ce_jour > 0:
+                if fenetre:
+                    for jour, heures in sorted(
+                            self._repartir_sur_fenetre(
+                                charge_restante_totale, fenetre).items()):
+                        if heures <= 0:
+                            continue
                         vals_list.append({
                             'workorder_id': wo.id,
                             'workcenter_id': wo.workcenter_id.id,
                             'workcenter_name': wo.workcenter_id.name,
                             'date': jour,
-                            'charge_prevue_heures': round(charge_ce_jour * nb_resources, 2),
+                            'charge_prevue_heures': round(
+                                heures * nb_resources, 2),
                             'employee_ids': [(6, 0, employee_ids)],
                         })
-                        charge_restante -= charge_ce_jour
+                    continue
 
-                # S'il reste de la charge après 90 jours calendaires
-                if charge_restante > 0:
-                    dernier_jour = jours_tries[-1] if jours_tries else date_debut
-                    vals_list.append({
-                        'workorder_id': wo.id,
-                        'workcenter_id': wo.workcenter_id.id,
-                        'workcenter_name': wo.workcenter_id.name,
-                        'date': dernier_jour,
-                        'charge_prevue_heures': round(charge_restante * nb_resources, 2),
-                        'employee_ids': [(6, 0, employee_ids)],
-                    })
-                    _logger.warning('WO %s : charge restante %.2fh après 90 jours', wo.id, charge_restante)
+                # REPLI : PAS DE FIN, PAS DE CYCLE — TOUT LE JOUR DU DÉBUT.
+                #
+                # On remplissait ici au plus tôt, jour après jour, plafonné à
+                # la capacité de chacun, et ce qui dépassait partait sur les
+                # suivants : c'était travailler à capacité FINIE, et
+                # l'opération occupait des jours que son cycle n'avait jamais
+                # prévus. Une opération sans fin planifiée n'a pas de cycle à
+                # respecter : sa charge se pose le jour où elle commence, en
+                # entier, et se voit.
+                vals_list.append({
+                    'workorder_id': wo.id,
+                    'workcenter_id': wo.workcenter_id.id,
+                    'workcenter_name': wo.workcenter_id.name,
+                    'date': date_debut,
+                    'charge_prevue_heures': round(
+                        charge_restante_totale * nb_resources, 2),
+                    'employee_ids': [(6, 0, employee_ids)],
+                })
             
             except Exception as e:
                 _logger.error('Erreur workorder %s : %s\n%s', wo.id, str(e), traceback.format_exc())

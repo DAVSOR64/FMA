@@ -122,7 +122,12 @@ class MrpWorkorder(models.Model):
             old_end = fields.Datetime.to_datetime(wo.date_finished) if wo.date_finished else None
             duration = old_end - old_start if old_end and old_end >= old_start else timedelta(minutes=(wo.duration_expected or 0.0))
             new_start = old_start + delta
-            wo.with_context(skip_shift_chain=True, mail_notrack=True).write(
+            # Ce decalage conserve la fenetre (new_start + duration) : c'est
+            # tout son objet. Sans bypass_duration_calculation, Odoo recalcule
+            # la fin par plan_hours et la fenetre decalee n'est plus la meme
+            # (cf. mrp_production._write_wo_schedule_debug).
+            wo.with_context(skip_shift_chain=True, mail_notrack=True,
+                            bypass_duration_calculation=True).write(
                 {"date_start": new_start, "date_finished": new_start + duration}
             )
 

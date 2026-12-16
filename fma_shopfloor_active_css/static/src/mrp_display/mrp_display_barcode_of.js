@@ -36,8 +36,67 @@
  */
 import { patch } from "@web/core/utils/patch";
 import { MrpDisplay } from "@mrp_workorder/mrp_display/mrp_display";
+import { onMounted, onPatched } from "@odoo/owl";
+
+/** Le champ de saisie de la barre de recherche de l'Atelier. */
+const CHAMP_RECHERCHE = "input.o_searchview_input";
 
 patch(MrpDisplay.prototype, {
+    /**
+     * LA BARRE DE RECHERCHE CONFISQUAIT LES SCANS.
+     *
+     * Elle prend le focus toute seule a l'ouverture de l'Atelier — son champ
+     * porte t-ref="autofocus" et SearchBar.setup() le focalise. Le curseur
+     * est donc dedans des le chargement, et les frappes de la douchette y
+     * partaient : le code s'ecrivait dans le champ, le retour chariot le
+     * validait en facette de recherche, et l'ecran ne trouvait rien. Le scan
+     * ne marchait qu'apres avoir clique ailleurs — ce qu'un operateur ne fera
+     * jamais.
+     *
+     * Le service code-barres d'Odoo ignore en effet les frappes qui visent un
+     * champ editable, SAUF si l'element porte data-enable-barcode (cf.
+     * barcodes/static/src/barcode_service.js). On pose donc cet attribut sur
+     * le champ de recherche : la douchette reprend la main meme curseur
+     * dedans, et la saisie au clavier reste possible.
+     *
+     * Repose a chaque rendu : la barre de recherche est un composant Owl, son
+     * champ peut etre recree.
+     */
+    setup() {
+        super.setup();
+        const ouvrir = () => {
+            for (const champ of document.querySelectorAll(CHAMP_RECHERCHE)) {
+                champ.dataset.enableBarcode = "1";
+            }
+        };
+        onMounted(ouvrir);
+        onPatched(ouvrir);
+    },
+
+    /**
+     * Vide le champ de recherche apres un scan reconnu.
+     *
+     * Le service ne retient que le retour chariot : les caracteres, eux, se
+     * sont bien ecrits dans le champ. Sans ce nettoyage, le code mutile reste
+     * affiche a cote de la facette qu'on vient d'ouvrir.
+     *
+     * On passe par un evenement input plutot que par la seule propriete
+     * value : c'est un composant Owl, et son etat interne doit suivre.
+     *
+     * UNIQUEMENT APRES UN SCAN RECONNU. Une frappe humaine rapide peut, elle
+     * aussi, reveiller le service code-barres ; effacer sans distinction
+     * reviendrait a manger la recherche de l'operateur.
+     */
+    fmaViderLaRecherche() {
+        for (const champ of document.querySelectorAll(CHAMP_RECHERCHE)) {
+            if (!champ.value) {
+                continue;
+            }
+            champ.value = "";
+            champ.dispatchEvent(new InputEvent("input", { bubbles: true }));
+        }
+    },
+
     async _onBarcodeScanned(barcode) {
         // Les memes gardes que la methode d'origine : les codes internes
         // d'Odoo et les scans destines a une boite de dialogue ouverte ne
@@ -98,6 +157,7 @@ patch(MrpDisplay.prototype, {
      * rendu suivant.
      */
     fmaOuvrirOrdreScanne(nom) {
+        this.fmaViderLaRecherche();
         if (this.state && Number(this.state.activeWorkcenter)) {
             this.state.activeWorkcenter = 0;
         }
