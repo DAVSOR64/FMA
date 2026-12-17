@@ -315,7 +315,19 @@
     # menuiseries pour un plafond a 8 : ValidationError jusqu'a
     # Registry.new, registre a terre. Le champ sort des declencheurs ; la
     # contrainte le relit toujours pour exempter le Chantier.
-    "version": "19.0.1.120.16",
+    # 1.120.17 : BESOIN MATIERE CHANTIER — quincaillerie et vitrages lus
+    # sur l'OF d'affaire et les nomenclatures archivees. Le document ne
+    # sortait que les profiles (A26-03-01194/2, 17/12/2026) : la
+    # quincaillerie se cherchait sur les ordres d'assemblage DE CHAQUE
+    # LIGNE du lot — le modele en kits n'en a aucun, il n'a qu'un ordre
+    # d'affaire — puis, a defaut, par _bom_find, qui ignore les
+    # nomenclatures archivees alors que l'import archive justement celles
+    # des menuiseries en Chantier. Les deux sources etaient vides. Le
+    # total vient desormais de l'OF d'affaire (de sa nomenclature avant
+    # generation), le detail des nomenclatures archivees, et un casier
+    # « AFFAIRE » porte l'ecart entre les deux pour que la somme du detail
+    # egale toujours la premiere page. Diffus inchange.
+    "version": "19.0.1.120.17",
     "category": "Manufacturing",
     "summary": "Mise en lot des menuiseries : commerce (devis) -> production (OF debit + OF assemblage)",
     "description": """

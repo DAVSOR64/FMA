@@ -3526,6 +3526,230 @@ class FmaLotFabrication(models.Model):
         self.ensure_one()
         return self.sale_order_ids.project_id[:1]
 
+    def _besoin_matiere_trier(self, agrege):
+        """Un cumul ``{(article, unite): quantite}`` en postes tries."""
+        lignes = [{"product": article, "uom": unite, "qty": quantite}
+                  for (article, unite), quantite in agrege.items()]
+        lignes.sort(key=lambda d: (
+            d["product"].default_code or d["product"].name or ""))
+        return lignes
+
+    def _besoin_matiere_barres(self):
+        """Les barres du lot, en cumul ``{(article, unite): quantite}``.
+
+        LUES SUR L'OF DE DEBIT des qu'il existe, sur le besoin matiere du lot
+        avant lui. Le document est le reflet de ce que l'atelier va consommer.
+        Le besoin matiere du lot, lui, est FIGE a l'import du fichier pricer
+        et le lot ne se reimporte plus des qu'il quitte le brouillon : une
+        barre ajoutee ou retiree sur l'OF, une quantite ou une unite
+        corrigees, n'apparaissaient pas sur le document imprime.
+
+        Identique en Diffus et en Chantier : c'est le seul morceau du besoin
+        que le modele en kits ne change pas, puisque l'OF de debit existe des
+        deux cotes.
+        """
+        self.ensure_one()
+        barres = {}
+        debit = self.production_ids.filtered(
+            lambda p: p.lot_production_type == "debit" and p.state != "cancel"
+        )[:1]
+        if debit:
+            source = self._composants_reels(debit, 1)
+        else:
+            source = [
+                (materiel.product_id, materiel.product_qty,
+                 materiel.product_uom_id)
+                for materiel in self.material_line_ids
+            ]
+        for article, qty, uom in source:
+            if not article or not qty:
+                continue
+            cle = (article, uom)
+            barres[cle] = barres.get(cle, 0.0) + qty
+        return barres
+
+    def _besoin_matiere_prevu_affaire(self, commande):
+        """Ce que la nomenclature de « <commande>_AFF » annonce, pour 1.
+
+        AVANT LA GENERATION DES OF seulement : des que l'OF d'affaire existe,
+        c'est lui qui dit ce qu'on va monter, et la nomenclature n'est plus
+        que ce qui etait prevu.
+
+        ``explode`` eclate le KIT Assemblage, qui est une nomenclature
+        phantom ACTIVE : ses pieces remontent donc une a une. Le KIT Debit en
+        est ecarte — il ne sort pas du stock, il vient de la scie — par son
+        marqueur de semi-fini comme ailleurs, et par ``fma_kit_affaire`` pour
+        les articles d'avant ce marqueur.
+        """
+        self.ensure_one()
+        if not commande:
+            return []
+        affaire = commande._fma_articles_de_l_affaire().get("affaire")
+        bom = commande._fma_bom_de(affaire) if affaire else None
+        if not affaire or not bom:
+            return []
+        _boms, lignes = bom.explode(affaire, 1.0)
+        composants = []
+        for bom_line, donnees in lignes:
+            article = bom_line.product_id
+            if not article:
+                continue
+            if (article.fma_semi_fini == "debit"
+                    or article.fma_kit_affaire == "debit"):
+                continue
+            composants.append(
+                (article, donnees.get("qty", 0.0), bom_line.product_uom_id))
+        return composants
+
+    def _besoin_matiere_prevu_menuiserie(self, commande, produit):
+        """Ce qu'UNE menuiserie demande, d'apres sa nomenclature ARCHIVEE.
+
+        PAS ``_composants_unitaires`` : celle-ci passe par ``_bom_find``, qui
+        ne rend que les nomenclatures actives. En Chantier, l'import archive
+        les trois nomenclatures de chaque menuiserie — c'est precisement ce
+        qui vidait le document.
+
+        On emprunte le chemin de la commande, celui qui construit deja les
+        kits : ``_fma_bom_de`` lit les archivees, et ``_fma_classer_composant``
+        eclate les « <ref>-QUI » — archivees eux aussi — et ecarte l'ensemble
+        debite. Le recopier ici reviendrait a entretenir deux lectures de la
+        meme nomenclature, qui finiraient par diverger.
+        """
+        self.ensure_one()
+        if not commande or not produit:
+            return []
+        bom = commande._fma_bom_de(produit)
+        if not bom:
+            return []
+        remplissage, assemblage = {}, {}
+        for composant in bom.bom_line_ids:
+            commande._fma_classer_composant(
+                composant, 1, remplissage, assemblage)
+        cumul = {}
+        for source in (remplissage, assemblage):
+            for cle, quantite in source.items():
+                cumul[cle] = cumul.get(cle, 0.0) + quantite
+        return [(article, quantite, unite)
+                for (article, unite), quantite in cumul.items() if quantite]
+
+    def _besoin_matiere_chantier_kits(self):
+        """Le besoin d'un lot Chantier du modele en kits.
+
+        Renvoie le meme triplet que ``_besoin_matiere()`` : ``(profiles,
+        prefab, casiers)``.
+
+        POURQUOI UNE METHODE A PART. Le Diffus lit la quincaillerie et le
+        vitrage sur les ordres d'assemblage DE CHAQUE LIGNE du lot. Le modele
+        en kits du 10/12 n'en a aucun : il n'y a qu'un ordre d'assemblage,
+        celui de « <commande>_AFF », qui n'est rattache a aucune ligne. Le
+        repli de la methode generale, ``_composants_unitaires``, cherche
+        ensuite la nomenclature de la menuiserie par ``_bom_find`` — qui
+        ignore les archivees, alors que l'import archive justement les trois
+        nomenclatures de chaque menuiserie en Chantier. Les deux sources
+        etaient donc vides, et le document sortait avec les seuls profiles
+        (A26-03-01194/2, signale le 17/12/2026).
+
+        OU SE LIT QUOI, DESORMAIS :
+
+        * les barres, comme en Diffus : l'OF de debit, sinon le besoin
+          matiere du lot ;
+        * le TOTAL quincaillerie + vitrage : l'OF d'affaire des qu'il existe,
+          sa nomenclature avant lui. C'est l'ordre qui dit ce qu'on va
+          monter, donc une quincaillerie ajoutee au KIT Assemblage ou
+          directement sur l'OF sort sur le document ;
+        * le contenu de chaque casier : la nomenclature ARCHIVEE de la
+          menuiserie, lue par le chemin de la commande.
+
+        L'ECART ENTRE LES DEUX A SON PROPRE CASIER. Le total vient de
+        l'affaire, le detail vient des menuiseries : une correction faite a
+        la main sur le KIT Assemblage ou sur l'OF n'est, par construction,
+        dans aucune nomenclature de menuiserie. Sans rien, la somme du detail
+        ne vaudrait plus la premiere page et le magasin ne saurait pas
+        laquelle croire. Un casier « AFFAIRE » porte donc la difference,
+        article par article — positive pour un ajout, negative pour un
+        retrait. Le total du detail egale toujours la premiere page.
+        """
+        self.ensure_one()
+        commande = self.sale_order_ids.sorted("id")[:1]
+
+        # 1. LE TOTAL. L'ordre d'affaire fait foi des qu'il existe.
+        ordre = self.production_ids.filtered(
+            lambda p: p.fma_of_affaire and p.state != "cancel")[:1]
+        source = (self._composants_reels(ordre, 1) if ordre
+                  else self._besoin_matiere_prevu_affaire(commande))
+        total = {}
+        for article, qty, uom in source:
+            if not article or not qty:
+                continue
+            cle = (article, uom)
+            total[cle] = total.get(cle, 0.0) + qty
+
+        # 2. LES CASIERS, une menuiserie a la fois.
+        #
+        # Un HABILLAGE n'a pas de casier — il n'y a pas de menuiserie a
+        # identifier derriere — mais sa matiere compte bien comme couverte :
+        # sans cela, elle ressortirait tout entiere en ecart.
+        casiers = []
+        couvert = {}
+        prevu_par_article = {}
+        for ligne in self.line_ids:
+            produit = ligne.product_id
+            if not produit:
+                continue
+            if produit.id not in prevu_par_article:
+                prevu_par_article[produit.id] = (
+                    self._besoin_matiere_prevu_menuiserie(commande, produit))
+            contenu = prevu_par_article[produit.id]
+            nombre = max(int(ligne.product_qty or 0), 1)
+            for article, qty, uom in contenu:
+                if not article or not qty:
+                    continue
+                cle = (article, uom)
+                couvert[cle] = couvert.get(cle, 0.0) + qty * nombre
+            if not ligne.est_menuiserie:
+                continue
+            # Les numeros de serie sont poses d'avance sur l'OF d'affaire :
+            # le casier garde celui de sa menuiserie, comme en Diffus.
+            series = []
+            if ordre:
+                series = ordre.fma_series_menuiserie_ids.filtered(
+                    lambda serie: serie.product_id == produit
+                ).sorted("name").mapped("name")
+            for rang in range(1, nombre + 1):
+                casiers.append({
+                    "ligne": ligne,
+                    "rang": rang,
+                    "sur": nombre,
+                    "serie": series[rang - 1] if rang <= len(series) else "",
+                    "contenu": contenu,
+                })
+
+        # 3. L'ECART, s'il y en a un.
+        ecart = []
+        for cle in set(total) | set(couvert):
+            reste = total.get(cle, 0.0) - couvert.get(cle, 0.0)
+            if not float_is_zero(reste, precision_digits=3):
+                ecart.append((cle[0], reste, cle[1]))
+        if ecart:
+            ecart.sort(key=lambda c: c[0].default_code or c[0].name or "")
+            casiers.append({
+                # PAS DE LIGNE DE LOT : cet ecart n'appartient a aucune
+                # menuiserie, c'est tout son propos. Les methodes qui
+                # construisent les pages lisent « repere » et « etiquette »
+                # plutot que la ligne quand elles sont la.
+                "ligne": self.line_ids.browse(),
+                "rang": 0,
+                "sur": 0,
+                "serie": "",
+                "repere": "AFFAIRE",
+                "etiquette": "AFFAIRE",
+                "contenu": ecart,
+            })
+
+        return (self._besoin_matiere_trier(self._besoin_matiere_barres()),
+                self._besoin_matiere_trier(total),
+                casiers)
+
     def _besoin_matiere(self):
         """Le besoin du lot, dans l'ordre ou il quitte le stock.
 
@@ -3552,14 +3776,12 @@ class FmaLotFabrication(models.Model):
         """
         self.ensure_one()
 
-        def poste(article, qty, uom):
-            return {"product": article, "uom": uom, "qty": qty}
-
-        def trier(agrege):
-            lignes = [poste(a, q, u) for (a, u), q in agrege.items()]
-            lignes.sort(key=lambda d: (
-                d["product"].default_code or d["product"].name or ""))
-            return lignes
+        # LIGNE CHANTIER, MODELE EN KITS : le besoin se lit ailleurs. Les
+        # menuiseries n'y ont pas d'ordre d'assemblage et leurs nomenclatures
+        # sont archivees — les deux sources de cette methode sont donc vides,
+        # et le document sortait sans quincaillerie ni vitrage.
+        if self._est_chantier() and not self._chantier_sur_l_ancien_modele():
+            return self._besoin_matiere_chantier_kits()
 
         # Les barres : besoin du lot, pas d'une menuiserie.
         #
@@ -3570,23 +3792,7 @@ class FmaLotFabrication(models.Model):
         # fichier pricer et le lot ne se reimporte plus des qu'il quitte le
         # brouillon : une barre ajoutee ou retiree sur l'OF, une quantite ou
         # une unite corrigees, n'apparaissaient pas sur le document imprime.
-        barres = {}
-        debit = self.production_ids.filtered(
-            lambda p: p.lot_production_type == "debit" and p.state != "cancel"
-        )[:1]
-        if debit:
-            source_barres = self._composants_reels(debit, 1)
-        else:
-            source_barres = [
-                (materiel.product_id, materiel.product_qty,
-                 materiel.product_uom_id)
-                for materiel in self.material_line_ids
-            ]
-        for article, qty, uom in source_barres:
-            if not article or not qty:
-                continue
-            cle = (article, uom)
-            barres[cle] = barres.get(cle, 0.0) + qty
+        barres = self._besoin_matiere_barres()
 
         agrege = {}
         casiers = []
@@ -3655,7 +3861,9 @@ class FmaLotFabrication(models.Model):
                     "contenu": contenu,
                 })
 
-        return trier(barres), trier(agrege), casiers
+        return (self._besoin_matiere_trier(barres),
+                self._besoin_matiere_trier(agrege),
+                casiers)
 
     #: Libelle de chaque classe sur le document. L'ordre est celui du
     #: magasin : les barres partent au debit, le reste garnit les casiers.
@@ -3754,7 +3962,8 @@ class FmaLotFabrication(models.Model):
                 d["product"].default_code or d["product"].name or ""))
             blocs.append({
                 "repere": self._repere_du_casier(casier),
-                "casier": casier["serie"] or "%03d" % casier["rang"],
+                "casier": (casier.get("etiquette") or casier["serie"]
+                           or "%03d" % casier["rang"]),
                 "rang": casier["rang"],
                 "sur": casier["sur"],
                 "lignes": lignes,
@@ -3767,6 +3976,10 @@ class FmaLotFabrication(models.Model):
         Celle-ci vaut « A26-00-00002_E-MEXT-C3 » : le prefixe est l'affaire,
         identique sur tout le document, et il faisait deborder la colonne.
         """
+        # Le casier « AFFAIRE » n'a pas de ligne de lot : il porte son
+        # libelle lui-meme, et c'est la seule facon de le distinguer.
+        if casier.get("repere"):
+            return casier["repere"]
         produit = casier["ligne"].product_id
         if ("x_studio_position" in produit._fields
                 and produit.x_studio_position):
@@ -3791,21 +4004,18 @@ class FmaLotFabrication(models.Model):
         # categories qu'une fois par article.
         classes = {}
         for casier in casiers:
-            ligne = casier["ligne"]
             # La POSITION seule, pas la reference complete. Celle-ci vaut
             # « A26-00-00002_E-MEXT-C3 » : le prefixe est l'affaire, identique
             # sur tout le document, et il faisait deborder la colonne sur
             # quatre lignes. Ce qui distingue un repere d'un autre, c'est ce
-            # qui suit.
-            produit = ligne.product_id
-            repere = produit.x_studio_position if (
-                "x_studio_position" in produit._fields
-                and produit.x_studio_position) else ""
-            if not repere:
-                code = produit.default_code or ""
-                repere = code.rpartition("_")[2] or code or produit.name or ""
-            etiquette = casier.get("serie") or "%s/%s" % (
-                casier["rang"], casier["sur"])
+            # qui suit. _repere_du_casier le fait une fois pour les deux
+            # documents, le casier « AFFAIRE » compris.
+            # Le casier « AFFAIRE » n'a pas de ligne : _repere_du_casier
+            # rend son libelle, et son etiquette vaut la meme chose. Un
+            # « 0/0 » n'aurait rien dit a personne.
+            repere = self._repere_du_casier(casier)
+            etiquette = (casier.get("etiquette") or casier.get("serie")
+                         or "%s/%s" % (casier["rang"], casier["sur"]))
 
             for article, qty, uom in casier["contenu"]:
                 if not article or not qty:
