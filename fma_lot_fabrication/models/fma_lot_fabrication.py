@@ -1549,11 +1549,6 @@ class FmaLotFabrication(models.Model):
             # Prelevements et achats n'existent qu'une fois les ordres
             # confirmes : c'est ici, et pas avant, qu'on peut les regrouper.
             lot._poser_complexite_lot()
-            lot._fusionner_sorties_matiere()
-            lot._sortir_les_debits_du_transfert()
-            lot._marquer_sorties_du_lot()
-            lot._rattacher_achats()
-            lot._fusionner_achats_du_lot()
 
             if chantier_kits:
                 # MODELE DU 10/12 : rien de plus. Pas de co-produits —
@@ -1588,6 +1583,22 @@ class FmaLotFabrication(models.Model):
                 # ligne sur chaque exemplaire, et c'est la quantite de l'ordre
                 # qui fait foi une fois les ordres definitifs.
                 lot._poser_complexite_assemblages()
+                # APRES LA SCISSION, et pas avant : chaque menuiserie a
+                # alors son propre OF, avec sa propre quincaillerie. L'OF de
+                # quincaillerie du lot les adopte toutes.
+                lot._generate_quincaillerie_order()
+
+            # RANGEMENT DES SORTIES ET DES ACHATS, APRES LES ORDRES
+            # (21/12/2026). Ces appels etaient places avant la scission et
+            # avant l'OF de quincaillerie : ils rangeaient donc des
+            # mouvements que les etapes suivantes deplacaient encore. Un
+            # transfert par famille d'OF du lot n'a de sens qu'une fois les
+            # OF definitifs.
+            lot._fusionner_sorties_matiere()
+            lot._sortir_les_debits_du_transfert()
+            lot._marquer_sorties_du_lot()
+            lot._rattacher_achats()
+            lot._fusionner_achats_du_lot()
 
             lot._planifier_lot()
             # Apres la planification seulement : c'est elle qui pose les dates de
@@ -2881,6 +2892,104 @@ class FmaLotFabrication(models.Model):
             )
         )
 
+    # ------------------------------------------------------------------
+    # L'OF de quincaillerie du lot (21/12/2026)
+    # ------------------------------------------------------------------
+    def _get_product_quincaillerie_lot(self):
+        """« <commande>_QUI », non stocke, sur le modele de « _DEB »."""
+        self.ensure_one()
+        commande = self.sale_order_ids.sorted("id")[:1]
+        nom = commande.name or self.name
+        reference = "%s_QUI" % nom
+        Article = self.env["product.product"].with_context(active_test=False)
+        article = Article.search([("default_code", "=", reference)], limit=1)
+        if article:
+            return article
+        modele = self._get_product_debit_lot_generique()
+        return Article.create({
+            "name": "Quincaillerie du lot — %s" % nom,
+            "default_code": reference,
+            "type": modele.type,
+            "is_storable": False,
+            "categ_id": modele.categ_id.id,
+            "uom_id": modele.uom_id.id,
+            "purchase_ok": False,
+            "sale_ok": False,
+            "company_id": False,
+        })
+
+    def _fma_est_quincaillerie(self, article):
+        """Ni profile, ni remplissage, ni semi-fini, ni kit d'affaire."""
+        if article.fma_semi_fini == "debit" or article.fma_kit_affaire:
+            return False
+        return article._fma_classe_matiere() in ("quincaillerie", False)
+
+    def _fma_mouvements_quincaillerie(self, ordres):
+        """Composants de quincaillerie de ces OF, encore deplacables.
+
+        « picked » ou termine, le mouvement reste ou il est : l'atelier l'a
+        deja pris, le deplacer effacerait ce qu'il a declare.
+        """
+        return ordres.move_raw_ids.filtered(
+            lambda m: m.state not in ("done", "cancel")
+            and not m.picked
+            and self._fma_est_quincaillerie(m.product_id))
+
+    def _fma_reference(self, code):
+        """« <lot>/DEB », « <lot>/QUI », « <lot>/ASM » : une par OF-type.
+
+        En v19, c'est la reference de stock qui decide dans quel transfert
+        Odoo range un mouvement. Une par famille d'OF et par lot, c'est un
+        transfert par famille et par lot — jamais partage avec un autre lot.
+        """
+        self.ensure_one()
+        Reference = self.env["stock.reference"].sudo()
+        nom = "%s/%s" % (self.name, code)
+        return Reference.search([("name", "=", nom)], limit=1) \
+            or Reference.create({"name": nom})
+
+    def _generate_quincaillerie_order(self):
+        """1 OF de quincaillerie par lot ; il ADOPTE les composants des assemblages.
+
+        ON NE RECREE RIEN, ON DEPLACE. Un mouvement deplace garde tout son
+        chainage : sa collecte, son achat, sa reception. C'est ce qui evite
+        les achats en double, et c'est ce qui rend la reprise des affaires en
+        cours possible.
+
+        Idempotent : relance = on ramasse ce qui reste chez les assemblages.
+        Un OF d'assemblage demarre n'est pas touche.
+        """
+        self.ensure_one()
+        Production = self.env["mrp.production"]
+        assemblages = self.production_assembly_ids.filtered(
+            lambda p: p.state == "confirmed")
+        a_adopter = self._fma_mouvements_quincaillerie(assemblages)
+        ordre = self.production_quincaillerie_ids.filtered(
+            lambda p: p.state not in ("done", "cancel"))[:1]
+        if not ordre and not a_adopter:
+            return Production
+        if not ordre:
+            article = self._get_product_quincaillerie_lot()
+            vals = self._common_production_vals(self._get_picking_type())
+            vals.update({
+                "product_id": article.id,
+                "product_qty": self.menuiserie_qty or 1.0,
+                uom_fname(Production): article.uom_id.id,
+                "bom_id": False,
+                "lot_production_type": "quincaillerie",
+                "reference_ids": [Command.set(self._fma_reference("QUI").ids)],
+            })
+            ordre = Production.create(vals)
+            # Confirmer VIDE, puis adopter : confirmer apres l'adoption
+            # relancerait l'appro des mouvements adoptes (achats en double).
+            ordre.action_confirm()
+        for mouvement in a_adopter:
+            mouvement.write({
+                "fma_of_origine_id": mouvement.raw_material_production_id.id,
+                "raw_material_production_id": ordre.id,
+            })
+        return ordre
+
     def _sous_produits_debit(self):
         """{ensemble debite: quantite} des reperes du lot, dans l'ordre.
 
@@ -3494,7 +3603,14 @@ class FmaLotFabrication(models.Model):
         """
         self.ensure_one()
         cumul = {}
-        for mouvement in ordre.move_raw_ids:
+        # LES COMPOSANTS REPRIS PAR L'OF DE QUINCAILLERIE (21/12/2026). Ils
+        # ont quitte cet OF, donc ce CASIER, mais c'est bien lui qu'ils
+        # garnissent : sans cette relecture, le detail par repere du PDF
+        # « Besoin matiere » se viderait le jour de la bascule.
+        repris = self.env["stock.move"].search(
+            [("fma_of_origine_id", "=", ordre.id)]) if ordre \
+            else self.env["stock.move"]
+        for mouvement in ordre.move_raw_ids | repris:
             if mouvement.state == "cancel":
                 continue
             article = mouvement.product_id

@@ -331,7 +331,23 @@ class FmaLotFabrication(models.Model):
         debits = vivants.filtered(lambda p: p.lot_production_type == "debit")
         assemblages = vivants.filtered(
             lambda p: p.lot_production_type == "assemblage")
+        quincailleries = vivants.filtered(
+            lambda p: p.lot_production_type == "quincaillerie")
         ecarts = []
+
+        # UN OF DE QUINCAILLERIE PAR LOT (21/12/2026). Deux consommeraient
+        # deux fois la meme quincaillerie ; zero, alors que des assemblages
+        # existent, veut dire que la bascule n'a pas ete passee sur ce lot
+        # (« Restructurer par lot » reste a lancer) — ce n'est pas une faute,
+        # mais cela doit se voir. Ce controle est muet tant que les messages
+        # sont coupes ; il doit rester JUSTE pour le jour ou on les rallume.
+        if len(quincailleries) > 1:
+            ecarts.append(("ordres", _(
+                "%(nb)s OF de quincaillerie vivants pour ce lot (%(liste)s) : "
+                "il n'en faut qu'un, les autres consommeraient la même "
+                "quincaillerie deux fois.",
+                nb=len(quincailleries),
+                liste=", ".join(sorted(quincailleries.mapped("name"))))))
 
         if len(debits) > 1:
             ecarts.append(("ordres", _(
