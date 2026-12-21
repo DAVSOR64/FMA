@@ -406,6 +406,7 @@ Voir README.md pour le detail du parametrage.
         "views/purchase_order_views.xml",
         "views/res_config_settings_views.xml",
         "wizard/fma_lot_wizard_views.xml",
+        "wizard/fma_lot_restructuration_views.xml",
         "report/fma_lot_sortie_matiere.xml",
         "views/fma_lot_ordonnancement_views.xml",
         "views/fma_cycle_views.xml",

@@ -55,6 +55,17 @@ from odoo.addons.mrp_capacity_planning.models.mrp_production import (
 
 _logger = logging.getLogger(__name__)
 
+
+class _Simulation(Exception):
+    """Annule le point de reprise d'une simulation. Jamais vue par personne.
+
+    Un « Restructurer par lot » en simulation ecrit tout — ordres,
+    transferts, achats — puis leve cette exception DANS le savepoint, qui
+    defait l'ecriture. Le rapport, lui, a deja ete lu. C'est la seule facon
+    de dire ce qui se passera sur une structure aussi chainee sans la
+    reimplementer a cote.
+    """
+
 #: Le REMPLISSAGE — vitrages ET panneaux, « All / Remplissage » — ne se
 #: regroupe pas comme le reste : il se commande POUR L'AFFAIRE ENTIERE, et
 #: sa sortie de stock est unique pour l'affaire elle aussi.
@@ -1111,6 +1122,175 @@ class FmaLotFabrication(models.Model):
     # et _planifier_sortie_matiere reecrivait sa date a chaque lot planifie —
     # le dernier planifie gagnait, les autres n'avaient pas leur date de
     # preparation.
+    # ------------------------------------------------------------------
+    # Reprendre les affaires en cours (21/12/2026)
+    # ------------------------------------------------------------------
+    #
+    # PAS DE MIGRATION AUTOMATIQUE, ET C'EST DELIBERE. Une migration
+    # toucherait d'un coup des lots dont le magasin a peut-etre imprime ou
+    # commence les transferts. On donne donc un bouton et une action de masse,
+    # avec un mode SIMULATION qui dit ce qui serait fait sans rien ecrire.
+    #
+    # CE QUI N'EST JAMAIS TOUCHE, et qui est liste au lieu d'etre force :
+    # un OF demarre, fait ou annule ; un mouvement reserve ou preleve ; un
+    # transfert imprime ou valide ; un bon d'achat envoye ou confirme ; et les
+    # Chantier encore sur l'ANCIEN modele, qui vont a leur terme tels quels.
+    def _fma_photo_structure(self):
+        """Ce qu'on compare avant et apres : ordres, transferts, achats.
+
+        LES QUANTITES ACHETEES EN FONT PARTIE, et c'est le chiffre qui
+        compte : la restructuration DEPLACE, elle n'achete pas. Si une
+        quantite bouge, c'est qu'un achat a ete relance, et il faut
+        s'arreter.
+        """
+        self.ensure_one()
+        vivants = self.production_ids.filtered(lambda p: p.state != "cancel")
+        ordres = {}
+        for ordre in vivants:
+            cle = ordre.lot_production_type or "autre"
+            ordres[cle] = ordres.get(cle, 0) + 1
+
+        transferts = {}
+        for code, ordres_famille in self._fma_familles_d_ordres():
+            for picking in self._pickings_de(ordres_famille):
+                if picking.state in ("done", "cancel"):
+                    continue
+                transferts["%s:%s" % (code, picking.name)] = len(
+                    picking.move_ids)
+
+        achats = {}
+        lignes = self._lignes_achat_du_lot()
+        for ligne in lignes:
+            article = ligne.product_id
+            if not article:
+                continue
+            achats[article.default_code or article.display_name] = \
+                achats.get(article.default_code or article.display_name,
+                           0.0) + ligne.product_qty
+        return {
+            "ordres": ordres,
+            "transferts": transferts,
+            "nb_lignes_achat": len(lignes),
+            "achats": achats,
+        }
+
+    def _fma_restes(self):
+        """Ce que la restructuration n'a PAS pu ranger, en clair."""
+        self.ensure_one()
+        restes = []
+        for code, ordres in self._fma_familles_d_ordres():
+            if not ordres:
+                continue
+            for ordre in ordres:
+                if ordre.state in ("progress", "to_close", "done"):
+                    restes.append(_(
+                        "%(of)s (%(code)s) est démarré : ses composants "
+                        "restent où ils sont.", of=ordre.name, code=code))
+            for picking in self._pickings_de(ordres):
+                if picking.state in ("done", "cancel"):
+                    restes.append(_(
+                        "%(bon)s est %(etat)s : rien n'y est touché.",
+                        bon=picking.name, etat=picking.state))
+                elif picking.printed:
+                    restes.append(_(
+                        "%(bon)s est imprimé : le magasin l'a en main, il "
+                        "n'est pas recomposé.", bon=picking.name))
+        for bon in self._lignes_achat_du_lot().order_id:
+            if bon.state not in ("draft", "sent"):
+                restes.append(_(
+                    "%(bon)s est %(etat)s : le fournisseur est engagé, le "
+                    "bon n'est pas recomposé.",
+                    bon=bon.name, etat=bon.state))
+        return restes
+
+    def _fma_restructurer(self):
+        """Applique les parties D a G a un lot deja genere. IDEMPOTENT.
+
+        L'ordre compte : l'OF de quincaillerie DOIT exister avant qu'on range
+        les transferts, sinon il n'y aurait rien a ranger sous « /QUI ». Et
+        les achats se recalent en dernier, quand les mouvements sont a leur
+        place.
+        """
+        self.ensure_one()
+        if self._est_chantier():
+            if self._chantier_sur_l_ancien_modele():
+                # ANCIEN MODELE CHANTIER : un OF par menuiserie, peut-etre
+                # lance. Il va a son terme tel quel — le restructurer
+                # reviendrait a refaire la bascule du 10/12 sous les pieds de
+                # l'atelier.
+                return False
+            # Les kits sont reecrits et les trois ordres poses, celui de
+            # quincaillerie compris : la methode est idempotente.
+            self._chantier_generer_les_deux_of()
+        else:
+            self._generate_quincaillerie_order()
+        self._fma_ranger_sorties_par_lot()
+        self._marquer_sorties_du_lot()
+        self._rattacher_achats()
+        self._fusionner_achats_du_lot()
+        debit = self.production_ids.filtered(
+            lambda p: p.lot_production_type == "debit" and p.state != "cancel"
+        )[:1]
+        if debit:
+            self._planifier_sortie_matiere(debit)
+        return True
+
+    def action_fma_restructurer_par_lot(self, simulation=False):
+        """Bouton et action de masse : reprend les affaires en cours.
+
+        En SIMULATION, tout est ecrit puis annule par le point de reprise :
+        le rapport dit exactement ce qui se serait passe, et la base n'a pas
+        bouge. C'est la seule facon honnete de repondre a « qu'est-ce que ca
+        va faire ? » sur une structure aussi chainee.
+        """
+        rapport = []
+        for lot in self.filtered(lambda l: l.state not in ("done", "cancel")):
+            try:
+                with self.env.cr.savepoint():
+                    avant = lot._fma_photo_structure()
+                    fait = lot._fma_restructurer()
+                    apres = lot._fma_photo_structure()
+                    rapport.append({
+                        "lot": lot,
+                        "avant": avant,
+                        "apres": apres,
+                        "restes": lot._fma_restes(),
+                        "fait": fait,
+                    })
+                    if simulation:
+                        raise _Simulation()
+            except _Simulation:
+                # Le point de reprise a defait les ecritures ; le cache de
+                # l'ORM, lui, garde encore ce qu'elles avaient pose. Sans ce
+                # vidage, le lot suivant lirait des ordres et des transferts
+                # qui n'existent plus.
+                self.env.invalidate_all()
+        return self._fma_rapport_restructuration(rapport, simulation)
+
+    def action_fma_simuler_restructuration(self):
+        """Le meme, sans rien ecrire."""
+        return self.action_fma_restructurer_par_lot(simulation=True)
+
+    def _fma_rapport_restructuration(self, rapport, simulation):
+        """Ouvre l'assistant qui montre avant / apres / non traite."""
+        Rapport = self.env["fma.lot.restructuration"]
+        lignes = []
+        for entree in rapport:
+            lignes.append((0, 0, Rapport._fma_vals_ligne(entree)))
+        assistant = Rapport.create({
+            "simulation": simulation,
+            "line_ids": lignes,
+        })
+        return {
+            "type": "ir.actions.act_window",
+            "name": _("Restructurer par lot — simulation") if simulation
+                    else _("Restructurer par lot"),
+            "res_model": "fma.lot.restructuration",
+            "res_id": assistant.id,
+            "view_mode": "form",
+            "target": "new",
+        }
+
     def _fma_familles_d_ordres(self):
         """Les familles d'OF du lot et leur transfert de collecte."""
         self.ensure_one()

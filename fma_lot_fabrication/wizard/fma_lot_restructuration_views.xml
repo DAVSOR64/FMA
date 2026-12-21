@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+
+    <!-- Le rapport de « Restructurer par lot ». En lecture seule de bout en
+         bout : on ne corrige pas une structure depuis un rapport, on relance
+         l'action. -->
+    <record id="view_fma_lot_restructuration_form" model="ir.ui.view">
+        <field name="name">fma.lot.restructuration.form</field>
+        <field name="model">fma.lot.restructuration</field>
+        <field name="arch" type="xml">
+            <form string="Restructurer par lot">
+                <div class="alert alert-warning" role="alert"
+                     invisible="not simulation">
+                    <b>Simulation :</b> rien n'a été écrit. Ce rapport dit ce
+                    qui se passerait. Vérifiez surtout la colonne
+                    <b>Écart de quantité achetée</b> : elle doit rester vide.
+                </div>
+                <div class="alert alert-info" role="alert"
+                     invisible="simulation">
+                    Restructuration <b>appliquée</b>. Les lots marqués « non
+                    traité » restent sur l'ancien fonctionnement jusqu'à leur
+                    terme : il n'y a rien de plus à faire pour eux.
+                </div>
+                <group>
+                    <field name="simulation" invisible="1"/>
+                    <field name="resume" nolabel="1" readonly="1"/>
+                </group>
+                <field name="line_ids" readonly="1">
+                    <list decoration-warning="achat_ecart"
+                          decoration-muted="not fait">
+                        <field name="lot_id"/>
+                        <field name="fait" widget="boolean_toggle"/>
+                        <field name="ordres_avant"/>
+                        <field name="ordres_apres"/>
+                        <field name="transferts_avant" optional="hide"/>
+                        <field name="transferts_apres"/>
+                        <field name="lignes_achat_avant"/>
+                        <field name="lignes_achat_apres"/>
+                        <field name="achat_ecart"/>
+                        <field name="restes"/>
+                    </list>
+                </field>
+                <footer>
+                    <button string="Fermer" class="btn-primary" special="cancel"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+
+    <!-- Action de masse sur la liste des lots : on reprend une affaire
+         entiere, pas un lot a la fois. -->
+    <record id="action_fma_lot_restructurer_simulation" model="ir.actions.server">
+        <field name="name">Restructurer par lot (simulation)</field>
+        <field name="model_id" ref="model_fma_lot_fabrication"/>
+        <field name="binding_model_id" ref="model_fma_lot_fabrication"/>
+        <field name="binding_view_types">list</field>
+        <field name="state">code</field>
+        <field name="code">action = records.action_fma_restructurer_par_lot(simulation=True)</field>
+    </record>
+
+    <record id="action_fma_lot_restructurer" model="ir.actions.server">
+        <field name="name">Restructurer par lot</field>
+        <field name="model_id" ref="model_fma_lot_fabrication"/>
+        <field name="binding_model_id" ref="model_fma_lot_fabrication"/>
+        <field name="binding_view_types">list</field>
+        <field name="state">code</field>
+        <field name="code">action = records.action_fma_restructurer_par_lot()</field>
+    </record>
+
+</odoo>

@@ -16,3 +16,5 @@ access_fma_cycle_operation_user,fma.cycle.operation.user,model_fma_cycle_operati
 access_fma_cycle_operation_manager,fma.cycle.operation.manager,model_fma_cycle_operation,mrp.group_mrp_manager,1,1,1,1
 access_fma_cycle_regle_user,fma.cycle.regle.user,model_fma_cycle_regle,mrp.group_mrp_user,1,0,0,0
 access_fma_cycle_regle_manager,fma.cycle.regle.manager,model_fma_cycle_regle,mrp.group_mrp_manager,1,1,1,1
+access_fma_lot_restructuration_user,fma.lot.restructuration.user,model_fma_lot_restructuration,mrp.group_mrp_user,1,1,1,1
+access_fma_lot_restructuration_line_user,fma.lot.restructuration.line.user,model_fma_lot_restructuration_line,mrp.group_mrp_user,1,1,1,1

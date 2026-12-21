@@ -67,6 +67,20 @@
                             string="Replanifier"
                             invisible="state not in ('confirmed', 'progress')"
                             help="Recalcule les dates de debut depuis la date de fin de fabrication saisie, debit compris."/>
+                    <!-- REPRISE DES AFFAIRES EN COURS (21/12/2026). On
+                         simule d'abord : le rapport dit ce qui bougerait,
+                         et surtout si une quantite achetee changerait. -->
+                    <button name="action_fma_simuler_restructuration"
+                            type="object" string="Simuler la restructuration"
+                            groups="mrp.group_mrp_manager"
+                            invisible="state not in ('confirmed', 'progress')"
+                            help="N'écrit RIEN : applique la restructuration, lit le résultat, puis annule tout. Le rapport dit, lot par lot, les ordres et les transferts avant et après, et ce qui n'a pas pu être rangé (OF démarré, bon imprimé, achat envoyé)."/>
+                    <button name="action_fma_restructurer_par_lot"
+                            type="object" string="Restructurer par lot"
+                            groups="mrp.group_mrp_manager"
+                            invisible="state not in ('confirmed', 'progress')"
+                            confirm="Le lot va recevoir son OF de quincaillerie, et ses transferts vont être recomposés (un par famille d'OF, le vitrage à l'affaire). Rien n'est racheté. Simulez d'abord si vous ne l'avez pas fait. Continuer ?"
+                            help="Applique au lot le fonctionnement du 21/12/2026 : un OF de quincaillerie, un transfert par famille d'OF, le vitrage et son achat à l'affaire. Idempotent : relancer ne fait rien de plus. Un OF démarré, un bon imprimé ou un achat envoyé ne sont jamais touchés."/>
                     <button name="action_cancel" type="object" string="Annuler"
                             invisible="state in ('cancel', 'done')"
                             confirm="Annuler le lot annulera aussi ses OF non termines. Continuer ?"/>
