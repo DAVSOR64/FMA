@@ -56,16 +56,16 @@ from odoo.addons.mrp_capacity_planning.models.mrp_production import (
 _logger = logging.getLogger(__name__)
 
 #: Le REMPLISSAGE — vitrages ET panneaux, « All / Remplissage » — ne se
-#: regroupe pas comme le reste : c'est sa DESTINATION qui dit a quel niveau
-#: il se commande.
+#: regroupe pas comme le reste : il se commande POUR L'AFFAIRE ENTIERE, et
+#: sa sortie de stock est unique pour l'affaire elle aussi.
 #:
-#: * CHARIOT : il arrive a l'atelier et monte sur le lot. Il se commande donc
-#:   PAR LOT, comme les profiles et la quincaillerie — le chariot suit le lot
-#:   jusqu'au poste de vitrage.
-#: * PALETTE : il part au chantier, decoupe, sans jamais passer en stock
-#:   atelier. Il se commande POUR L'AFFAIRE ENTIERE, en un bon unique : le
-#:   decouper par lot multiplierait les livraisons sur un chantier qui n'en
-#:   attend qu'une.
+#: C'ETAIT SA DESTINATION QUI TRANCHAIT, jusqu'au 21/12/2026 : la palette a
+#: l'affaire, le chariot au lot. Une meme affaire recevait alors un bon de
+#: vitrage par lot, et le magasin autant de sorties. La destination ne
+#: disparait pas pour autant — elle reste ce qui SCINDE le bon de l'affaire,
+#: chariot a l'atelier et palette au chantier, parce qu'une commande
+#: fournisseur n'a qu'une adresse de livraison (sqlite_connector,
+#: _fma_scinder_vitrage).
 #:
 #: Le test porte sur le CLASSEMENT de l'article et non sur sa famille
 #: d'appro : tous les articles de FMA n'ont pas de famille renseignee, mais
@@ -74,16 +74,15 @@ _logger = logging.getLogger(__name__)
 #: seconde.
 CLASSES_REMPLISSAGE = ("remplissage",)
 
-#: La destination qui sort le remplissage du lot. Valeur de
+#: La destination « palette » : celle qui part au chantier. Valeur de
 #: ``fma_destination_vitrage`` (sqlite_connector.ref_logikal), recopiee et
-#: non importee : sqlite_connector n'est pas une dependance d'ici, et une
-#: dependance posee pour une seule chaine de six lettres couterait plus
-#: qu'elle ne rapporte. Si la valeur change la-bas, elle change ici.
+#: non importee : une dependance posee pour une seule chaine de six lettres
+#: couterait plus qu'elle ne rapporte.
 #:
-#: TOUT LE RESTE REJOINT LE LOT, l'article sans destination compris. C'est le
-#: meme repli que destination_vitrage() : un vitrage de chantier traite comme
-#: un chariot arrive a l'atelier, ou il passe de toute facon ; l'inverse
-#: expedie au chantier ce que l'atelier attendait.
+#: PLUS LUE DEPUIS LE 21/12/2026 : tout le remplissage est a l'affaire, quelle
+#: que soit sa destination. Elle reste declaree ici parce que le nom dit
+#: encore quelque chose de juste du metier, et que la regroupement par
+#: destination, lui, continue d'exister dans sqlite_connector.
 DESTINATION_HORS_LOT = "palette"
 
 
@@ -671,6 +670,12 @@ class FmaLotFabrication(models.Model):
     def _scinder_achats_partages(self, lignes):
         """Extrait de chaque ligne d'achat partagee la part de CE lot.
 
+        PLUS LE VITRAGE, DEPUIS LE 21/12/2026. Il n'appartient plus a un lot
+        mais a l'affaire : il n'y a donc rien a lui couper. Rien a ecarter
+        ici non plus — ``dans_le_lot`` ne lui laisse pas atteindre cette
+        methode. Restent les profiles et la quincaillerie, pour lesquels la
+        coupe garde tout son sens.
+
         LE PROBLEME. L'appro natif fusionne les besoins qu'il ne sait pas
         distinguer : meme article, meme fournisseur, meme date. Or au moment
         ou les ordres sont confirmes, les trois lots d'une affaire portent des
@@ -825,12 +830,14 @@ class FmaLotFabrication(models.Model):
         lot. Celui qui est deja dans ce cas sert d'accueil ; sinon on en
         ouvre un, et le bon partage se vide de la part qui revient au lot.
 
-        LE REMPLISSAGE SE PARTAGE SELON SA DESTINATION. Le vitrage et les
-        panneaux montes SUR CHARIOT entrent dans ce regroupement comme le
-        reste : ils arrivent a l'atelier et montent sur le lot. Ceux poses SUR
-        PALETTE n'y entrent pas — ils partent au chantier et se commandent
-        pour l'affaire entiere, en un bon unique (sqlite_connector,
-        _fma_grouper_les_palettes).
+        TOUT LE REMPLISSAGE EST A L'AFFAIRE (regle david du 21/12/2026).
+        Le vitrage et les panneaux n'entrent pas dans ce regroupement, quelle
+        que soit leur destination : ils se commandent pour l'affaire entiere.
+        Auparavant seule la PALETTE y echappait, le CHARIOT suivait le lot —
+        et une meme affaire recevait alors un bon de vitrage par lot. C'est
+        sqlite_connector qui les regroupe, un bon par fournisseur ET PAR
+        DESTINATION : chariot a l'atelier, palette au chantier, sinon une
+        meme commande fournisseur aurait deux adresses de livraison.
 
         Ne sont rapproches que les bons de MEME fournisseur, meme societe,
         meme devise et meme type d'operation : on ne melange pas deux
@@ -856,14 +863,10 @@ class FmaLotFabrication(models.Model):
                     classes[article.id] = article._fma_classe_matiere()
                 if classes[article.id] not in CLASSES_REMPLISSAGE:
                     return True
-                # Remplissage : seule la palette reste a l'affaire.
-                if "fma_destination_vitrage" not in ligne._fields:
-                    # Sans le connecteur LOGIKAL, aucune destination n'est
-                    # connue : on garde l'ancienne regle, tout le remplissage
-                    # hors lot, plutot que d'envoyer au lot ce qu'on ne sait
-                    # pas qualifier.
-                    return False
-                return ligne.fma_destination_vitrage != DESTINATION_HORS_LOT
+                # 21/12/2026 : TOUT le remplissage est a l'affaire, chariot
+                # comme palette (regle david). Il est regroupe par
+                # sqlite_connector, un bon par fournisseur et destination.
+                return False
 
             toutes = self._lignes_achat_du_lot()
             lignes = toutes.filtered(dans_le_lot)
@@ -944,13 +947,17 @@ class FmaLotFabrication(models.Model):
             return Achat
 
     def _fma_regrouper_vitrage_chantier(self, lignes_hors_lot):
-        """Renvoie le vitrage sur palette au bon unique de l'affaire.
+        """Renvoie TOUT le vitrage aux bons uniques de l'affaire.
 
-        Le regroupement par lot vient d'ecarter ces lignes : elles partent au
-        chantier, pas a l'atelier. Mais les ecarter ne suffit pas — Odoo les a
-        posees sur le bon qu'il a bien voulu, et un lot genere apres la
-        confirmation du devis en ouvre un nouveau. Sans ce rappel, le chantier
+        Le regroupement par lot vient d'ecarter ces lignes : le remplissage
+        se commande pour l'affaire. Mais les ecarter ne suffit pas — Odoo les
+        a posees sur le bon qu'il a bien voulu, et un lot genere apres la
+        confirmation du devis en ouvre un nouveau. Sans ce rappel, l'affaire
         recevait une livraison par lot.
+
+        DEPUIS LE 21/12/2026, LES DEUX DESTINATIONS PASSENT ICI, chariot
+        compris : sqlite_connector fait un bon par fournisseur ET par
+        destination, et non plus un seul bon de palette.
 
         Appel par ``hasattr`` : le regroupement vit dans sqlite_connector, qui
         n'est pas une dependance d'ici. Sans ce module, il n'y a pas de

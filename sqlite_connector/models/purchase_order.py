@@ -125,7 +125,7 @@ class PurchaseOrder(models.Model):
 
     # ------------------------------------------------------------------
     def _fma_scinder_vitrage(self):
-        """Rassemble le vitrage de chantier sur UN bon par flux.
+        """Rassemble le vitrage sur UN bon par destination et par flux.
 
         Le traitement porte sur le LOT DE BONS recu, et non sur chacun pris a
         part. C'est la difference avec la premiere version : elle sortait les
@@ -142,20 +142,32 @@ class PurchaseOrder(models.Model):
         Ne touche qu'aux bons en brouillon : une fois envoye au fournisseur,
         un bon ne se recompose pas dans le dos de l'acheteur.
 
+        LES DEUX DESTINATIONS, DEPUIS LE 21/12/2026. Seule la PALETTE etait
+        rassemblee ; le CHARIOT suivait le lot, et une affaire de trois lots
+        recevait trois bons de vitrage d'atelier. Tout le remplissage est
+        desormais a l'affaire (fma_lot_fabrication), et c'est ici qu'il se
+        regroupe : UN BON PAR FOURNISSEUR ET PAR DESTINATION.
+
+        La destination entre dans la cle, et elle ne peut pas en sortir : une
+        commande fournisseur n'a qu'une adresse de livraison, et les deux
+        destinations ne vont pas au meme endroit — le chariot a l'atelier, la
+        palette au chantier.
+
         Encadre : au pire les deux destinations restent sur un bon, ce qui
         est genant et visible. Une exception qui empecherait de confirmer une
         commande client le serait bien davantage.
         """
         bons = self.filtered(lambda a: a.state in ("draft", "sent"))
-        palettes = bons.order_line.filtered(
-            lambda l: l.fma_destination_vitrage == DESTINATION_PALETTE)
-        if not palettes:
+        a_grouper = bons.order_line.filtered(
+            lambda l: l.fma_destination_vitrage in MENTION_PAR_DESTINATION)
+        if not a_grouper:
             return self.browse()
 
         par_flux = {}
-        for ligne in palettes:
+        for ligne in a_grouper:
             achat = ligne.order_id
             cle = (
+                ligne.fma_destination_vitrage,
                 achat.partner_id.id,
                 achat.company_id.id,
                 achat.currency_id.id,
@@ -165,17 +177,21 @@ class PurchaseOrder(models.Model):
             par_flux[cle] |= ligne
 
         nouveaux = self.browse()
-        for du_flux in par_flux.values():
+        for cle, du_flux in par_flux.items():
+            destination = cle[0]
             try:
-                nouveaux |= self._fma_grouper_les_palettes(du_flux)
+                nouveaux |= self._fma_grouper_les_palettes(
+                    du_flux, destination)
             except Exception as erreur:  # noqa: BLE001 — trace, pas de blocage
                 _logger.exception(
-                    "Regroupement du vitrage de chantier (%s lignes)",
-                    len(du_flux))
+                    "Regroupement du vitrage %s (%s lignes)",
+                    destination, len(du_flux))
                 du_flux.order_id[:1].message_post(body=_(
-                    "Regroupement du vitrage de chantier impossible : "
+                    "Regroupement du vitrage (%(destination)s) impossible : "
                     "%(erreur)s<br/>Ce bon porte peut-être les deux "
                     "destinations — à vérifier avant de l'envoyer.",
+                    destination=MENTION_PAR_DESTINATION.get(
+                        destination, destination),
                     erreur=erreur,
                 ))
         return nouveaux
@@ -213,8 +229,8 @@ class PurchaseOrder(models.Model):
                 vals[nom] = self[nom].id if hasattr(self[nom], "id") else self[nom]
         return vals
 
-    def _fma_bon_de_palette(self, lignes):
-        """Le bon qui accueille ces lignes : un bon deja tout palette, sinon un neuf.
+    def _fma_bon_de_palette(self, lignes, destination=DESTINATION_PALETTE):
+        """Le bon qui accueille ces lignes : un bon deja tout a elles, sinon un neuf.
 
         On prefere un bon existant qui ne porte QUE de la palette : il a deja
         ses liens d'approvisionnement, son origine et, le cas echeant, son
@@ -227,14 +243,15 @@ class PurchaseOrder(models.Model):
                 return achat
         return self.create(candidats[0]._fma_vals_bon_vitrage())
 
-    def _fma_grouper_les_palettes(self, lignes):
+    def _fma_grouper_les_palettes(self, lignes,
+                                 destination=DESTINATION_PALETTE):
         """Pose ``lignes`` sur un bon unique et vide les bons qu'elles quittent.
 
         Deplacer les lignes plutot que les recreer : la ligne d'achat porte
         ses liens d'approvisionnement — le mouvement qu'elle alimente, l'ordre
         qui l'attend. Les recreer les casserait.
         """
-        cible = self._fma_bon_de_palette(lignes)
+        cible = self._fma_bon_de_palette(lignes, destination)
         a_deplacer = lignes - cible.order_line
         if not a_deplacer:
             return self.browse() if cible in self else cible
@@ -268,10 +285,10 @@ class PurchaseOrder(models.Model):
         # repli sur message_post.
         poster = getattr(cible, "_fma_note", cible.message_post)
         poster(body=_(
-            "%(nb)s ligne(s) de vitrage sur palette rassemblées ici : il se "
-            "réceptionne et se réexpédie au chantier, il n'entre pas en stock "
-            "atelier. Une seule livraison pour l'affaire.",
+            "%(nb)s ligne(s) de vitrage %(destination)s rassemblées ici : "
+            "une seule livraison pour l'affaire, tous lots confondus.",
             nb=len(a_deplacer),
+            destination=MENTION_PAR_DESTINATION.get(destination, destination),
         ))
         return cible
 
