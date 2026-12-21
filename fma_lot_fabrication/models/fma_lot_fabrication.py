@@ -790,7 +790,7 @@ class FmaLotFabrication(models.Model):
         # c'est _rattacher_achats qui le leur donnera a leur tour. Le laisser
         # au nom de ce lot-ci l'aurait fige sur son bon.
         ligne.write({"product_qty": reste, "lot_fabrication_id": False})
-        self.message_post(body=_(
+        self._fma_note(body=_(
             "Achat partagé : %(article)s était commandé en une ligne de "
             "%(total)s pour %(nb)s lots. %(part)s revient à ce lot, "
             "%(reste)s reste à répartir sur les autres.",
@@ -926,7 +926,7 @@ class FmaLotFabrication(models.Model):
             # fournisseur — mais sa cause, elle, ne se lisait nulle part.
             _logger.exception(
                 "Regroupement des achats du lot %s", self.name)
-            self.message_post(body=_(
+            self._fma_note(body=_(
                 "Regroupement des achats interrompu : %(erreur)s<br/>"
                 "Les bons d'achat existent, seul leur rapprochement reste a "
                 "faire — a verifier avant d'envoyer au fournisseur.",
@@ -1036,7 +1036,7 @@ class FmaLotFabrication(models.Model):
             autres.unlink()
 
         if fusionnees:
-            self.message_post(body=_(
+            self._fma_note(body=_(
                 "%(bon)s : %(nb)s ligne(s) d'achat regroupee(s) — une seule "
                 "ligne par reference, a la quantite cumulee.",
                 bon=bon.name, nb=fusionnees,
@@ -1075,7 +1075,7 @@ class FmaLotFabrication(models.Model):
                 "<br/>%(frs)s garde %(nb)s bons : %(noms)s.",
                 frs=partner.display_name, nb=len(noms), noms=", ".join(noms),
             ))
-        self.message_post(body="".join(detail))
+        self._fma_note(body="".join(detail))
 
     def _fusionner_sorties_matiere(self):
         """Ramene les prelevements du lot a un document par niveau.
@@ -1176,7 +1176,7 @@ class FmaLotFabrication(models.Model):
                 return self.env["stock.move"]
             noms = mouvements.mapped("product_id.default_code")
             mouvements._action_cancel()
-            self.message_post(body=_(
+            self._fma_note(body=_(
                 "Sortie matière : %(nb)s ensemble(s) débité(s) retiré(s) du "
                 "bon — %(noms)s. Le débit les produit directement en "
                 "Pré-Fab, il n'y a rien à prélever en stock.",
@@ -1258,7 +1258,7 @@ class FmaLotFabrication(models.Model):
             article._fma_classe_matiere() in ("quincaillerie", False)
             for article in mouvements.product_id
         )
-        self.message_post(
+        self._fma_note(
             body=_(
                 "Composant(s) ajoute(s) sur %(ordres)s : %(articles)s. "
                 "%(suite)s%(liste)s",
@@ -1686,7 +1686,7 @@ class FmaLotFabrication(models.Model):
             obtenus |= ordres
 
         if obtenus:
-            self.message_post(
+            self._fma_note(
                 body=_(
                     "%(nb)s menuiserie(s) numerotee(s) : un ordre et un "
                     "numero de serie chacune. Les casiers du magasin portent "
@@ -1867,7 +1867,7 @@ class FmaLotFabrication(models.Model):
             alignes |= mo
 
         if alignes:
-            self.message_post(body=_(
+            self._fma_note(body=_(
                 "Planification : %(nb)s assemblage(s) avances pour demarrer "
                 "le %(jour)s avec le reste du lot — %(noms)s.",
                 nb=len(alignes), jour=fields.Date.to_string(premier),
@@ -1959,7 +1959,7 @@ class FmaLotFabrication(models.Model):
                     ligne.date_planned = besoin
                     recalees |= ligne
             if recalees:
-                self.message_post(body=_(
+                self._fma_note(body=_(
                     "Achats recalés sur le besoin : %(nb)s ligne(s) sur "
                     "%(bons)s. L'arrivée annoncée datait de la confirmation "
                     "du devis, avant que la fabrication ne soit planifiée.",
@@ -2135,7 +2135,7 @@ class FmaLotFabrication(models.Model):
                 "planning atelier. A l'achat de trancher.",
                 nb=len(achats), noms=", ".join(achats.mapped("name")),
             ))
-        self.message_post(body="".join(corps))
+        self._fma_note(body="".join(corps))
 
     def _chainer_debit_et_assemblage(
             self, security_days=JOURS_SECURITE_LIVRAISON,
@@ -2226,7 +2226,7 @@ class FmaLotFabrication(models.Model):
 
             if debit_fige:
                 # Rien a caler en amont : le debit est fait, ou absent.
-                self.message_post(body=_(
+                self._fma_note(body=_(
                     "Replanification des assemblages seuls, a partir du "
                     "%(debut)s : le debit est deja termine.",
                     debut=min(debuts),
@@ -2253,7 +2253,7 @@ class FmaLotFabrication(models.Model):
             depart_kits = self._planifier_sortie_matiere(debit)
         except Exception as erreur:  # noqa: BLE001 — trace, pas de blocage
             _logger.exception("Chainage debit/assemblage du lot %s", self.name)
-            self.message_post(
+            self._fma_note(
                 body=_(
                     "Planification du lot impossible : %(erreur)s<br/>"
                     "Les ordres de fabrication existent, seules leurs dates "
@@ -2279,7 +2279,7 @@ class FmaLotFabrication(models.Model):
                 assemblage=min(debuts),
                 debit=veille,
             )
-        self.message_post(body=corps)
+        self._fma_note(body=corps)
         return True
 
     #: Repli quand la societe ne porte pas le reglage — un lot ne doit pas
@@ -2645,7 +2645,7 @@ class FmaLotFabrication(models.Model):
             if "manu_type_id" in entrepot._fields and entrepot.manu_type_id:
                 return entrepot.manu_type_id
 
-        self.message_post(
+        self._fma_note(
             body=_(
                 "Etiquette %(etiquette)s : entrepot « %(code)s » introuvable "
                 "ou sans type de fabrication. Les ordres du lot partiront sur "
@@ -2784,7 +2784,7 @@ class FmaLotFabrication(models.Model):
         self.production_debit_id = production
         self._verifier_debit_profiles(production)
         if sorties and product.is_storable:
-            self.message_post(
+            self._fma_note(
                 body=_(
                     "OF de debit : l'article « %(article)s » est suivi en "
                     "stock. Il ne represente que la seance de debit et "
@@ -2793,7 +2793,7 @@ class FmaLotFabrication(models.Model):
                     article=product.display_name,
                 )
             )
-        self.message_post(
+        self._fma_note(
             body=_("OF de debit %s genere.", production.display_name)
         )
         return production
@@ -3049,7 +3049,7 @@ class FmaLotFabrication(models.Model):
         except Exception:  # noqa: BLE001 — trace, pas de blocage
             _logger.exception(
                 "Sous-produits de l'OF de debit du lot %s", self.name)
-            self.message_post(
+            self._fma_note(
                 body=_(
                     "OF de debit %(of)s : les ensembles debites n'ont pas pu "
                     "etre poses en sous-produits. Les assemblages ne "
@@ -3263,7 +3263,7 @@ class FmaLotFabrication(models.Model):
         self.ensure_one()
         moves = production.move_raw_ids
         if not moves:
-            self.message_post(
+            self._fma_note(
                 body=_(
                     "OF de debit %(of)s : aucun composant. Rien ne partira a "
                     "l'achat — le besoin matiere du lot compte %(nb)s ligne(s).",
@@ -3320,7 +3320,7 @@ class FmaLotFabrication(models.Model):
                 "MTO.<br/>%(liste)s",
                 nb=len(sur_stock), liste=_detail(sur_stock),
             ))
-        self.message_post(body="".join(corps))
+        self._fma_note(body="".join(corps))
 
     def _verifier_debit_profiles(self, production):
         """L'OF de debit porte TOUS les profiles du lot, et rien d'autre.
@@ -3345,7 +3345,7 @@ class FmaLotFabrication(models.Model):
 
         manquants = self.material_line_ids.product_id - consommes
         if manquants:
-            self.message_post(
+            self._fma_note(
                 body=_(
                     "OF de debit : %(nb)s profile(s) du plan de coupe n'y sont "
                     "pas consommes — %(liste)s. Personne ne les sortira du "
@@ -3363,7 +3363,7 @@ class FmaLotFabrication(models.Model):
         )
         if not intrus:
             return
-        self.message_post(
+        self._fma_note(
             body=_(
                 "OF de debit : %(nb)s article(s) qui ne sont pas des profiles "
                 "y sont consommes — %(liste)s. Le debit ne prend que des "
@@ -3435,7 +3435,7 @@ class FmaLotFabrication(models.Model):
             created |= production
 
         if created:
-            self.message_post(
+            self._fma_note(
                 body=_(
                     "%(count)s OF d'assemblage generes : %(names)s",
                     count=len(created),

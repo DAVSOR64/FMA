@@ -823,7 +823,7 @@ class FmaLotFabrication(models.Model):
                 "<br/>Date limite de passage de commande de l'affaire : "
                 "%(date)s.", date=fields.Date.to_string(commande.date()),
             ))
-        self.message_post(body="".join(corps))
+        self._fma_note(body="".join(corps))
         return True
 
     def action_fma_cycle_planifier(self):
@@ -857,7 +857,7 @@ class FmaLotFabrication(models.Model):
                 "<br/><b>Postes absents du cycle, non datés</b> : %(postes)s.",
                 postes=", ".join(sorted(inconnus)),
             ))
-        self.message_post(body="".join(corps))
+        self._fma_note(body="".join(corps))
         return bool(ordres)
 
     def _planifier_lot(self, fin_forcee=None):
@@ -876,7 +876,7 @@ class FmaLotFabrication(models.Model):
                 return self._cycle_appliquer_depuis_fin(fin_forcee)
             return self._cycle_appliquer_dates()
         except UserError as erreur:
-            self.message_post(body=_(
+            self._fma_note(body=_(
                 "Le cycle n'a pas pu dater ce lot : %(erreur)s<br/>"
                 "Planification par le chaînage historique "
                 "(assemblages depuis la livraison, débit la veille).",

@@ -263,7 +263,11 @@ class PurchaseOrder(models.Model):
         if retenues:
             cible.origin = ", ".join(retenues)
 
-        cible.message_post(body=_(
+        # Note coupee avec celles des lots (21/12/2026). Ce module ne depend
+        # pas de fma_lot_fabrication : _fma_note peut ne pas exister, d'ou le
+        # repli sur message_post.
+        poster = getattr(cible, "_fma_note", cible.message_post)
+        poster(body=_(
             "%(nb)s ligne(s) de vitrage sur palette rassemblées ici : il se "
             "réceptionne et se réexpédie au chantier, il n'entre pas en stock "
             "atelier. Une seule livraison pour l'affaire.",

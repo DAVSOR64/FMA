@@ -100,7 +100,7 @@ class SaleOrder(models.Model):
                 # Le suivi de `state` dit QUE le lot a change d'etat, pas
                 # pourquoi. Sans ce message, un lot confirme sans que personne
                 # n'ait clique reste inexplicable depuis sa fiche.
-                lot.message_post(
+                lot._fma_note(
                     body=_(
                         "Lot confirmé automatiquement à la confirmation de "
                         "la commande %s.",

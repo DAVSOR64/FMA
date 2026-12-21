@@ -41,6 +41,13 @@ class AjustementCommon:
     @classmethod
     def _preparer(cls, barres, metres_logikal, metres_nomenclature,
                   longueur=6.5):
+        # INTERRUPTEUR DES MESSAGES ALLUME (21/12/2026). Les notes et les
+        # bandeaux des lots sont coupes par defaut depuis la consigne du
+        # 21/12 ; ces tests mesurent ce que le code DIT, il leur faut donc un
+        # monde ou il parle. La coupure elle-meme est gardee par
+        # fma_lot_fabrication/tests/test_messages_coupes.py.
+        cls.env["ir.config_parameter"].sudo().set_param(
+            "fma_lot_fabrication.messages_automatiques", "1")
         env = cls.env
         Product = env["product.product"]
         cls.metre = env.ref("uom.product_uom_meter")

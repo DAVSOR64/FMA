@@ -242,13 +242,13 @@ class FmaLotWizard(models.TransientModel):
                     )
 
         for lot in lots:
-            lot.message_post(
+            lot._fma_note(
                 body=_(
                     "Lot alimente depuis la commande %s.",
                     self.order_id.display_name,
                 )
             )
-        self.order_id.message_post(
+        self.order_id._fma_note(
             body=_(
                 "Mise en lot : %s.",
                 ", ".join(lots.mapped("name")),

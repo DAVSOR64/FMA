@@ -182,7 +182,7 @@ class SaleOrder(models.Model):
                 "Cette commande n'est pas une affaire Chantier : il n'y a "
                 "ni produit d'affaire ni kits à recalculer."))
         self._fma_sync_affaire_chantier()
-        self.message_post(body=_(
+        self._fma_note(body=_(
             "Affaire Chantier recalculée : le produit de l'affaire, le KIT "
             "Débit et le KIT Assemblage ont été réécrits d'après les "
             "nomenclatures des menuiseries et le besoin matière du lot."))
@@ -698,7 +698,7 @@ class SaleOrder(models.Model):
                 continue
             if ligne.product_uom_qty:
                 ligne.product_uom_qty = 0.0
-                self.message_post(body=_(
+                self._fma_note(body=_(
                     "Commande repassée en Diffus : la ligne du produit de "
                     "l'affaire %(article)s est mise à 0 — elle a déjà "
                     "déclenché des ordres, qui restent à traiter.",
@@ -796,7 +796,7 @@ class FmaLotFabrication(models.Model):
                 ligne.unlink()
 
         if change:
-            self.message_post(body=_(
+            self._fma_note(body=_(
                 "<b>Besoin matière reprise du KIT Débit</b>, modifié à la "
                 "main :<br/>%(liste)s<br/>Ces lignes ne viennent plus du "
                 "plan de coupe LOGIKAL : le contrôle des quantités les "
@@ -988,10 +988,10 @@ class MrpBom(models.Model):
         corps = _("Nomenclature « %(kit)s » modifiée, OF recalé :",
                   kit=self.product_tmpl_id.display_name)
         corps = "%s\n%s" % (corps, "\n".join(changements))
-        ordre.message_post(body=corps)
+        ordre._fma_note(body=corps)
         lot = ordre.lot_fabrication_id
         if lot:
-            lot.message_post(body=_(
+            lot._fma_note(body=_(
                 "%(of)s : %(corps)s", of=ordre.display_name, corps=corps))
         return True
 
@@ -1008,9 +1008,9 @@ class MrpBom(models.Model):
             "— il n'a PAS été recalé. Vérifiez à la main ce qui doit "
             "changer.",
             kit=self.product_tmpl_id.display_name, of=ordre.display_name)
-        ordre.message_post(body=message)
+        ordre._fma_note(body=message)
         if ordre.lot_fabrication_id:
-            ordre.lot_fabrication_id.message_post(body=message)
+            ordre.lot_fabrication_id._fma_note(body=message)
 
 
 class MrpProduction(models.Model):

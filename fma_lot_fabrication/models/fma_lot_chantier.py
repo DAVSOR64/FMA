@@ -387,7 +387,7 @@ class FmaLotFabrication(models.Model):
         Production = self.env["mrp.production"]
         article = self._chantier_article_affaire()
         if not article:
-            self.message_post(body=_(
+            self._fma_note(body=_(
                 "Chantier : l'article de l'affaire est introuvable. Aucun OF "
                 "d'assemblage n'a ete genere — reimportez le chiffrage pour "
                 "que la nomenclature de l'affaire soit ecrite."))
@@ -422,7 +422,7 @@ class FmaLotFabrication(models.Model):
                 "lot_production_type": "assemblage",
                 "fma_of_affaire": True,
             })
-            self.message_post(body=_(
+            self._fma_note(body=_(
                 "Chantier : OF d'assemblage d'affaire %(of)s adopte — cree "
                 "par l'approvisionnement de la commande, il porte la "
                 "nomenclature de l'affaire.", of=adopte.display_name))
@@ -431,7 +431,7 @@ class FmaLotFabrication(models.Model):
         # 3. Personne : on le cree, avec la nomenclature de l'affaire.
         bom = self._chantier_bom_affaire(article)
         if not bom:
-            self.message_post(body=_(
+            self._fma_note(body=_(
                 "Chantier : l'article %(article)s n'a pas de nomenclature "
                 "active. L'OF d'assemblage naitrait vide — rien n'a ete "
                 "genere.", article=article.display_name))
@@ -446,7 +446,7 @@ class FmaLotFabrication(models.Model):
             "fma_of_affaire": True,
         })
         ordre = Production.create(vals)
-        self.message_post(body=_(
+        self._fma_note(body=_(
             "Chantier : OF d'assemblage d'affaire %(of)s genere sur la "
             "nomenclature de l'affaire — l'approvisionnement de la commande "
             "ne l'avait pas cree.", of=ordre.display_name))
@@ -503,7 +503,7 @@ class FmaLotFabrication(models.Model):
         except Exception:  # noqa: BLE001 — trace, pas de blocage
             _logger.exception(
                 "Co-produits de l'OF d'affaire du lot %s", self.name)
-            self.message_post(body=_(
+            self._fma_note(body=_(
                 "Chantier : OF d'affaire %(of)s — les menuiseries n'ont pas "
                 "pu etre posees en co-produits. L'ordre ne sortirait rien "
                 "de vendable : a reprendre avant de lancer.",
@@ -550,7 +550,7 @@ class FmaLotFabrication(models.Model):
                     lambda l: not float_is_zero(
                         l.product_qty, precision_digits=2)))
 
-        self.message_post(body=_(
+        self._fma_note(body=_(
             "Chantier : OF d'affaire %(of)s — %(nb)s menuiserie(s) en "
             "co-produits, %(series)s numero(s) de serie.",
             of=ordre.display_name, nb=len(quantites), series=len(series)))
@@ -617,12 +617,12 @@ class FmaLotFabrication(models.Model):
             if doublons:
                 noms = ", ".join(doublons.mapped("display_name"))
                 self._fma_annuler_ordres_vides(doublons)
-                self.message_post(body=_(
+                self._fma_note(body=_(
                     "Chantier : %(liste)s annulé(s) — l'OF d'affaire "
                     "%(of)s fabrique déjà ces menuiseries, en co-produits.",
                     liste=noms, of=affaire.display_name))
             if restants:
-                self.message_post(body=_(
+                self._fma_note(body=_(
                     "Chantier : %(liste)s déjà démarré(s), laissé(s) à part. "
                     "Ils font double emploi avec l'OF d'affaire %(of)s — à "
                     "arbitrer à la main.",
@@ -654,7 +654,7 @@ class FmaLotFabrication(models.Model):
         )
         enfants = candidats - demarres
         if demarres:
-            self.message_post(body=_(
+            self._fma_note(body=_(
                 "Chantier : %(liste)s déjà démarré(s) ou numéroté(s), "
                 "non regroupé(s) dans l'OF d'affaire.",
                 liste=", ".join(demarres.mapped("display_name")),
@@ -662,7 +662,7 @@ class FmaLotFabrication(models.Model):
         if not enfants:
             return affaire
         if affaire and affaire.state not in ("confirmed",):
-            self.message_post(body=_(
+            self._fma_note(body=_(
                 "Chantier : l'OF d'affaire %(of)s a démarré, les nouveaux "
                 "ordres %(liste)s restent à part.",
                 of=affaire.display_name,
@@ -779,7 +779,7 @@ class FmaLotFabrication(models.Model):
                     lambda l: not float_is_zero(
                         l.product_qty, precision_digits=2)))
 
-        self.message_post(body=_(
+        self._fma_note(body=_(
             "Chantier : OF d'assemblage d'affaire %(of)s — %(nb)s ordre(s) "
             "regroupé(s), %(series)s menuiserie(s) numérotée(s), "
             "%(ops)s opération(s).",
@@ -939,12 +939,12 @@ class FmaLotFabrication(models.Model):
         a_annuler = anciens - demarres
         if a_annuler:
             a_annuler.action_cancel()
-            self.message_post(body=_(
+            self._fma_note(body=_(
                 "Ancien OF de débit sans nomenclature annulé au profit de "
                 "l'OF du KIT Débit : %(ofs)s.",
                 ofs=", ".join(a_annuler.mapped("name"))))
         if demarres:
-            self.message_post(body=_(
+            self._fma_note(body=_(
                 "ATTENTION : l'ancien OF de débit %(ofs)s est démarré et n'a "
                 "pas été annulé. Il consomme les mêmes barres que l'OF du "
                 "KIT Débit — vérifiez lequel l'atelier doit suivre.",
@@ -969,7 +969,7 @@ class FmaLotFabrication(models.Model):
         if not orphelins:
             return
         commande = self.sale_order_ids.sorted("id")[:1]
-        self.message_post(body=_(
+        self._fma_note(body=_(
             "Ordre(s) sans atelier : %(ofs)s. Site « %(site)s », ligne "
             "« %(ligne)s » — aucun atelier ne correspond à ce couple. Ces "
             "ordres n'apparaîtront ni au macro-planning ni dans la "

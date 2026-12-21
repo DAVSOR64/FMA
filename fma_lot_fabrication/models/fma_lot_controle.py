@@ -73,6 +73,13 @@ class FmaLotFabrication(models.Model):
         generation.
         """
         for lot in self:
+            # MESSAGES COUPES (21/12/2026) : plus de bandeau, donc plus de
+            # calcul. Le controle lit des dizaines de mouvements a chaque
+            # affichage ; le faire pour ne rien montrer serait du travail
+            # perdu.
+            if not lot._fma_messages_actifs():
+                lot.controle_quantites = False
+                continue
             try:
                 ecarts = lot._controle_quantites()
             except Exception:  # noqa: BLE001 — un controle ne casse pas un ecran
@@ -489,13 +496,18 @@ class FmaLotFabrication(models.Model):
         Rend la liste des ecarts postes, vide si le lot est sain.
         """
         self.ensure_one()
+        # MESSAGES COUPES (21/12/2026) : ni note, NI ACTIVITE. Une activite
+        # revient chaque matin dans la liste de taches de quelqu'un : c'est
+        # le message le plus insistant des trois.
+        if not self._fma_messages_actifs():
+            return []
         if ecarts is None:
             ecarts = self._controle_quantites()
         empreinte = self._empreinte_controle(ecarts)
         if not ecarts:
             self.controle_quantites_empreinte = empreinte
             return []
-        self.message_post(
+        self._fma_note(
             body=_(
                 "<b>Contrôle des quantités : %(nb)s écart(s)</b><br/>%(liste)s",
                 nb=len(ecarts),
@@ -558,6 +570,10 @@ class FmaLotFabrication(models.Model):
         poste est gardee sur le lot : tant qu'elle ne bouge pas, le lot se
         tait. Un lot repare se tait aussi — son empreinte redevient vide.
         """
+        # MESSAGES COUPES (21/12/2026). Le cron est aussi desactive par la
+        # migration ; cette garde tient s'il est rallume par megarde.
+        if not self._fma_messages_actifs():
+            return True
         lots = self.search([
             ("state", "not in", ("done", "cancel")),
             ("write_date", ">=", fields.Datetime.subtract(
