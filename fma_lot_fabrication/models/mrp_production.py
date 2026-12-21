@@ -538,9 +538,9 @@ class MrpProduction(models.Model):
             )
         corps = _("Replanification : aucun assemblage decale — %(raison)s.",
                   raison=raison)
-        self.message_post(body=corps)
+        self._fma_note(body=corps)
         if lot:
-            lot.message_post(body=corps)
+            lot._fma_note(body=corps)
 
     def action_apply_replan_preview(self, payload=None):
         """Applique au debit, puis entraine les assemblages et la matiere.

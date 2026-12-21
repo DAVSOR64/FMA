@@ -454,7 +454,10 @@
     # build vert.
     # 19.0.1.65.7 : Chantier : les menuiseries deviennent NON STOCKEES et perdent aussi la route
     # d'achat. Stockables, leur livraison attendait un stock que plus rien ne produisait.
-    "version": "19.0.1.65.8",
+    # 1.65.9 : bandeaux et notes de lot coupes, cf. fma_lot_fabrication
+    # 1.121.0. Le bandeau « import incomplet » reste : c'est un manque
+    # d'import, pas un message de lot.
+    "version": "19.0.1.65.9",
     "category": "Sales",
     "summary": "Importer un chiffrage LOGIKAL / Pricer directement depuis un devis",
     "description": """

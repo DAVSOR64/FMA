@@ -143,6 +143,14 @@ class TestControleQuantites(ControleCommon, TransactionCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
+        # INTERRUPTEUR ALLUME POUR CES TESTS (21/12/2026). Depuis la coupure
+        # des messages automatiques, le parametre vaut « 0 » partout : le
+        # controle est muet, et ces tests ne mesureraient plus rien. Ce
+        # fichier eprouve la REGLE — quel ecart est vu, et lequel ne l'est
+        # pas. L'extinction, elle, est gardee par
+        # test_messages_coupes.py.
+        cls.env["ir.config_parameter"].sudo().set_param(
+            "fma_lot_fabrication.messages_automatiques", "1")
         cls._preparer()
 
     def test_00_une_chaine_saine_ne_dit_rien(self):

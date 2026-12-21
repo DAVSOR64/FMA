@@ -232,6 +232,12 @@ class PurchaseOrder(models.Model):
         traite sur le lot, plus sur le bon.
         """
         for order in self:
+            # MESSAGES COUPES (21/12/2026) : le bandeau disparait, et avec
+            # lui le BLOCAGE de « Confirmer », qui lit ce meme champ. C'est
+            # voulu : le metier ne veut plus etre arrete par ce controle.
+            if not order._fma_messages_actifs():
+                order.fma_controle_quantites = False
+                continue
             ecarts = []
             if order.state in ("draft", "sent"):
                 for lot in order.lot_fabrication_ids:
@@ -287,9 +293,9 @@ class PurchaseOrder(models.Model):
                     qui=self.env.user.display_name,
                     liste="<br/>".join("- %s" % e
                                        for e in ecarts.split("\n")))
-                order.message_post(body=corps)
+                order._fma_note(body=corps)
                 for lot in order.lot_fabrication_ids:
-                    lot.message_post(body=_(
+                    lot._fma_note(body=_(
                         "<b>Achat %(bon)s confirmé malgré un écart de "
                         "quantités</b>, par %(qui)s.<br/>%(liste)s",
                         bon=order.display_name,

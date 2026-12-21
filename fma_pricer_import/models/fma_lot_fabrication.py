@@ -149,7 +149,7 @@ class FmaLotFabrication(models.Model):
         for lot in self:
             if not lot.import_issues:
                 continue
-            lot.message_post(
+            lot._fma_note(
                 body=_(
                     "Manques d'import assumes :<br/><pre>%s</pre>",
                     lot.import_issues,
@@ -227,6 +227,15 @@ class FmaLotFabrication(models.Model):
         nomenclatures par lot, le cout est negligeable.
         """
         for lot in self:
+            # MESSAGES COUPES (21/12/2026) : le bandeau « nomenclature de
+            # debit modifiee » part avec les notes de lot. « import_incomplete »
+            # reste, lui : c'est un MANQUE D'IMPORT, pas un message de lot —
+            # sans lui, le deviseur ne verrait plus ce que l'import n'a pas su
+            # lire.
+            if not lot._fma_messages_actifs():
+                lot.debit_bom_modifiee = False
+                lot.debit_bom_modifiee_detail = False
+                continue
             modifiees = lot._nomenclatures_debit_modifiees()
             lot.debit_bom_modifiee = bool(modifiees)
             lot.debit_bom_modifiee_detail = "\n".join(
@@ -381,8 +390,8 @@ class FmaLotFabrication(models.Model):
             "prix.<table class='table table-sm'><thead><tr><th>Article</th>"
             "<th class='text-end'>Avant</th><th class='text-end'>Après</th>"
             "</tr></thead><tbody>%s</tbody></table>", lignes)
-        self.message_post(body=Markup(corps))
-        debit.message_post(body=Markup(corps))
+        self._fma_note(body=Markup(corps))
+        debit._fma_note(body=Markup(corps))
         return True
 
     def action_comparer_nomenclatures_debit(self):
@@ -463,7 +472,7 @@ class FmaLotFabrication(models.Model):
         if refus:
             corps.append(_(
                 "<br/><b>Non mesuré</b> :<br/>%s", "<br/>".join(refus)))
-        self.message_post(body=Markup("".join(corps)))
+        self._fma_note(body=Markup("".join(corps)))
 
     def _reprendre_nomenclatures_debit(self):
         """L'ajustement lui-meme, SANS jamais lever. Rend (rapport, refus).
@@ -519,7 +528,7 @@ class FmaLotFabrication(models.Model):
                 ligne.bom_debit_length_import = besoin.get(
                     ligne.product_id, 0.0)
             if refus:
-                lot.message_post(body=_(
+                lot._fma_note(body=_(
                     "<b>Repère des nomenclatures de débit</b> — tout n'a pas "
                     "pu être mesuré :<br/>%s", "<br/>".join(refus)))
 
@@ -1105,7 +1114,7 @@ class FmaLotFabrication(models.Model):
         if refus:
             corps.append(_(
                 "<br/><b>Non repris</b> :<br/>%s", "<br/>".join(refus)))
-        self.message_post(body=Markup("".join(corps)))
+        self._fma_note(body=Markup("".join(corps)))
 
     def action_generate_orders(self):
         """Reprend les nomenclatures de debit, puis genere.

@@ -112,7 +112,7 @@ class StockPicking(models.Model):
                 "affaire Chantier dont l'assemblage n'est pas terminé."))
         bloquants = self._fma_assemblages_bloquants()
         if bloquants or self._fma_commandes_sans_assemblage():
-            self.message_post(body=_(
+            self._fma_note(body=_(
                 "Expédition forcée par %(qui)s alors que l'assemblage de "
                 "l'affaire n'est pas terminé (%(ofs)s).",
                 qui=self.env.user.display_name,
@@ -268,7 +268,7 @@ class MrpProduction(models.Model):
             _logger.warning(
                 "Kit %s non termine automatiquement : %s", self.name, resultat
             )
-            self.message_post(
+            self._fma_note(
                 body=_(
                     "Toute la quincaillerie est arrivee en Pre-Fab, mais cet OF "
                     "n'a pas pu etre termine automatiquement. A terminer a la "

@@ -96,7 +96,9 @@
     # Un 1.21.3 aurait mis la production a jour (installee en 1.21.2) mais
     # serait reste SOUS la base de pre-prod : celle-ci n'aurait plus jamais
     # rien pris. Une seule lignee de numeros a partir d'ici.
-    "version": "19.0.1.24.2",
+    # 1.24.3 : vitrage regroupe par affaire ET par destination, chariot
+    # compris (il suivait le lot) ; note via _fma_note.
+    "version": "19.0.1.24.3",
     "description": """
 
     """,

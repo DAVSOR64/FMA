@@ -160,8 +160,15 @@ class SaleOrder(models.Model):
             boms |= ordre._fma_ecrire_bom(
                 debit, besoins["debit"], besoins["operations_debit"],
                 type_bom="normal")
+            # NORMALE, ET PLUS PHANTOM (21/12/2026). En phantom, Odoo
+            # eclatait le KIT Assemblage dans l'OF d'affaire : la
+            # quincaillerie y arrivait piece par piece, et il n'y avait aucun
+            # OF de quincaillerie a montrer au magasin. Normale, elle est
+            # fabriquee par SON ordre et consommee par l'OF d'affaire en une
+            # seule ligne. Le kit reste non stockable et sans route : sa
+            # consommation ne reserve rien et ne declenche aucun achat.
             boms |= ordre._fma_ecrire_bom(
-                assemblage, besoins["assemblage"], [], type_bom="phantom")
+                assemblage, besoins["assemblage"], [], type_bom="normal")
             boms |= ordre._fma_ecrire_bom(
                 affaire, besoins["affaire"], besoins["operations_affaire"],
                 type_bom="normal")
@@ -182,7 +189,7 @@ class SaleOrder(models.Model):
                 "Cette commande n'est pas une affaire Chantier : il n'y a "
                 "ni produit d'affaire ni kits à recalculer."))
         self._fma_sync_affaire_chantier()
-        self.message_post(body=_(
+        self._fma_note(body=_(
             "Affaire Chantier recalculée : le produit de l'affaire, le KIT "
             "Débit et le KIT Assemblage ont été réécrits d'après les "
             "nomenclatures des menuiseries et le besoin matière du lot."))
@@ -698,7 +705,7 @@ class SaleOrder(models.Model):
                 continue
             if ligne.product_uom_qty:
                 ligne.product_uom_qty = 0.0
-                self.message_post(body=_(
+                self._fma_note(body=_(
                     "Commande repassée en Diffus : la ligne du produit de "
                     "l'affaire %(article)s est mise à 0 — elle a déjà "
                     "déclenché des ordres, qui restent à traiter.",
@@ -796,7 +803,7 @@ class FmaLotFabrication(models.Model):
                 ligne.unlink()
 
         if change:
-            self.message_post(body=_(
+            self._fma_note(body=_(
                 "<b>Besoin matière reprise du KIT Débit</b>, modifié à la "
                 "main :<br/>%(liste)s<br/>Ces lignes ne viennent plus du "
                 "plan de coupe LOGIKAL : le contrôle des quantités les "
@@ -968,6 +975,19 @@ class MrpBom(models.Model):
             if parentes:
                 ordres |= Production.search(
                     [("bom_id", "in", parentes.ids)] + vivants)
+        # PARTIE E (21/12/2026) : UN OF D'AFFAIRE QUI PORTE ENCORE LA
+        # QUINCAILLERIE ECLATEE ATTEND QUE L'OF DE QUINCAILLERIE L'ADOPTE.
+        #
+        # Passer le KIT Assemblage de phantom a normale declenche un
+        # recalage. Sur un OF d'affaire deja genere, action_update_bom
+        # ANNULERAIT la quincaillerie eclatee — et avec elle ses collectes et
+        # ses achats — avant que l'OF de quincaillerie ne l'adopte, et l'OF
+        # neuf la rachèterait. C'est _fma_chantier_of_quincaillerie qui
+        # recale lui-meme cet OF, une fois l'adoption faite.
+        ordres = ordres.filtered(
+            lambda o: not o.fma_of_affaire
+            or o.lot_fabrication_id.production_quincaillerie_ids.filtered(
+                lambda q: q.state != "cancel"))
         return ordres
 
     def _fma_recaler_un_of(self, ordre):
@@ -988,10 +1008,10 @@ class MrpBom(models.Model):
         corps = _("Nomenclature « %(kit)s » modifiée, OF recalé :",
                   kit=self.product_tmpl_id.display_name)
         corps = "%s\n%s" % (corps, "\n".join(changements))
-        ordre.message_post(body=corps)
+        ordre._fma_note(body=corps)
         lot = ordre.lot_fabrication_id
         if lot:
-            lot.message_post(body=_(
+            lot._fma_note(body=_(
                 "%(of)s : %(corps)s", of=ordre.display_name, corps=corps))
         return True
 
@@ -1008,9 +1028,9 @@ class MrpBom(models.Model):
             "— il n'a PAS été recalé. Vérifiez à la main ce qui doit "
             "changer.",
             kit=self.product_tmpl_id.display_name, of=ordre.display_name)
-        ordre.message_post(body=message)
+        ordre._fma_note(body=message)
         if ordre.lot_fabrication_id:
-            ordre.lot_fabrication_id.message_post(body=message)
+            ordre.lot_fabrication_id._fma_note(body=message)
 
 
 class MrpProduction(models.Model):

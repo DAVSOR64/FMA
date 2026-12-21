@@ -327,7 +327,29 @@
     # generation), le detail des nomenclatures archivees, et un casier
     # « AFFAIRE » porte l'ecart entre les deux pour que la somme du detail
     # egale toujours la premiere page. Diffus inchange.
-    "version": "19.0.1.120.17",
+    # 1.121.0 (21/12/2026, consigne unique) :
+    #   BESOIN MATIERE, MISE EN PAGE — partie 1 une ligne sur deux en gris,
+    #   code et designation en gras ; partie 3 sans colonne Casier, un bloc
+    #   par article, textes centres, tableau en largeur fixe (A26-10-09647
+    #   sortait plus petit parce qu'un texte long elargissait le tableau et
+    #   que wkhtmltopdf reduisait toute la page).
+    #   COMPLEXITE SAISIE sur le lot (fma_complexite_saisie_id) quand
+    #   LOGIKAL ne la donne pas : choix du cycle seulement, OF non modifies.
+    #   MESSAGES DES LOTS coupes (parametre
+    #   fma_lot_fabrication.messages_automatiques = 0), controle des
+    #   quantites muet et non bloquant, cron desactive.
+    #   OF DE QUINCAILLERIE par lot (Diffus : reprend la quincaillerie des
+    #   assemblages ; Chantier : produit le KIT Assemblage, devenu une
+    #   nomenclature normale). Rien n'est rachete : les mouvements sont
+    #   DEPLACES, avec leur chainage.
+    #   TRANSFERTS : un par OF du lot (<lot>/DEB, /QUI, /ASM), vitrage un par
+    #   affaire (<commande>/VIT). Achats : vitrage a l'affaire quelle que
+    #   soit sa destination, le reste au lot.
+    #   REPRISE : Restructurer par lot (bouton + action de masse), avec une
+    #   simulation qui ecrit, lit, puis annule par point de reprise.
+    #   LE NUMERO SAUTE .18 A .20 : ils etaient reserves aux consignes du
+    #   17/12 et aux deux documents du 21/12 que celle-ci remplace.
+    "version": "19.0.1.121.0",
     "category": "Manufacturing",
     "summary": "Mise en lot des menuiseries : commerce (devis) -> production (OF debit + OF assemblage)",
     "description": """
@@ -406,6 +428,7 @@ Voir README.md pour le detail du parametrage.
         "views/purchase_order_views.xml",
         "views/res_config_settings_views.xml",
         "wizard/fma_lot_wizard_views.xml",
+        "wizard/fma_lot_restructuration_views.xml",
         "report/fma_lot_sortie_matiere.xml",
         "views/fma_lot_ordonnancement_views.xml",
         "views/fma_cycle_views.xml",
