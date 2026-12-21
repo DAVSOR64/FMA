@@ -341,6 +341,13 @@ class FmaLotFabrication(models.Model):
         help="Tous les transferts qui amenent la matiere du lot : les barres "
         "au debit, la quincaillerie et le vitrage aux casiers.",
     )
+    picking_quincaillerie_ids = fields.Many2many(
+        "stock.picking",
+        string="Sortie quincaillerie",
+        compute="_compute_picking_matiere_ids",
+        help="Le transfert qui garnit les casiers du lot, six jours ouvres "
+        "avant le debit.",
+    )
 
     production_quincaillerie_ids = fields.One2many(
         "mrp.production",
@@ -444,6 +451,8 @@ class FmaLotFabrication(models.Model):
         for lot in self:
             tous = lot._pickings_de(lot.production_ids)
             lot.picking_profile_ids = lot._pickings_de(lot.production_debit_id)
+            lot.picking_quincaillerie_ids = lot._pickings_de(
+                lot.production_quincaillerie_ids)
             lot.picking_matiere_ids = tous
             lot.picking_matiere_count = len(tous)
 
@@ -1077,6 +1086,172 @@ class FmaLotFabrication(models.Model):
             ))
         self._fma_note(body="".join(detail))
 
+    # ------------------------------------------------------------------
+    # Un transfert par OF du lot, jamais partage entre deux lots (21/12/2026)
+    # ------------------------------------------------------------------
+    #
+    # POURQUOI CE CODE EXISTE. En v19, procurement.group a disparu : c'est la
+    # REFERENCE DE STOCK qui decide dans quel transfert Odoo range un
+    # mouvement. Toutes les collectes de composants des OF d'assemblage
+    # portent la reference de la COMMANDE : elles tombaient donc dans le meme
+    # transfert, quel que soit le lot, et Odoo fondait meme les mouvements
+    # d'un meme article (une paumelle des trois lots devenait une ligne).
+    #
+    # _fusionner_sorties_matiere savait REGROUPER les transferts d'un lot,
+    # jamais COUPER un transfert partage entre plusieurs lots. Trois
+    # consequences visibles sur A26-11-10613 : les trois lots affichaient le
+    # meme transfert, _marquer_sorties_du_lot n'y posait que le premier lot,
+    # et _planifier_sortie_matiere reecrivait sa date a chaque lot planifie —
+    # le dernier planifie gagnait, les autres n'avaient pas leur date de
+    # preparation.
+    def _fma_familles_d_ordres(self):
+        """Les familles d'OF du lot et leur transfert de collecte."""
+        self.ensure_one()
+        vivants = self.production_ids.filtered(lambda p: p.state != "cancel")
+        return [
+            ("DEB", vivants.filtered(
+                lambda p: p.lot_production_type == "debit")),
+            ("QUI", vivants.filtered(
+                lambda p: p.lot_production_type == "quincaillerie")),
+            ("ASM", vivants.filtered(
+                lambda p: p.lot_production_type == "assemblage")),
+        ]
+
+    def _fma_collectes_de(self, ordres):
+        """Collectes (Stock -> Pre-Fab) encore modifiables de ces OF.
+
+        « printed » et « picked » sont des mains posees sur le document : le
+        magasin a imprime son bon ou deja preleve. On ne range rien derriere
+        lui.
+        """
+        return ordres.move_raw_ids.filtered(
+            lambda m: m.state not in ("done", "cancel")
+        ).move_orig_ids.filtered(
+            lambda m: m.state not in ("done", "cancel") and not m.picked
+            and m.picking_id and m.picking_id.state not in ("done", "cancel")
+            and not m.picking_id.printed)
+
+    def _fma_couper_collecte(self, collecte, composants):
+        """Detache de ``collecte`` la part qui sert ``composants``.
+
+        Rend le mouvement qui ne sert plus que ``composants`` (le meme si
+        rien n'est partage, False si on ne peut pas couper sans risque).
+        """
+        servis = collecte.move_dest_ids & composants
+        autres = collecte.move_dest_ids - composants
+        if not servis:
+            return False
+        if not autres:
+            return collecte
+        if collecte.quantity:
+            return False  # deja reservee : on ne coupe pas sous le magasin
+        qte = sum(m.product_uom._compute_quantity(
+            m.product_uom_qty, collecte.product_id.uom_id) for m in servis)
+        vals = collecte._split(qte)
+        if not vals:
+            return False
+        for v in vals:
+            # NE JAMAIS _action_confirm : la collecte est MTO, la confirmer
+            # relancerait l'achat. On la cree dans l'etat de l'originale.
+            v["state"] = "confirmed"
+            v["move_dest_ids"] = [Command.set(servis.ids)]
+        neuve = self.env["stock.move"].create(vals)
+        collecte.write(
+            {"move_dest_ids": [Command.unlink(m.id) for m in servis]})
+        # Le bon d'achat en brouillon pointe la collecte : il doit pointer
+        # les deux, sinon la reception ne saurait plus servir la moitie
+        # detachee.
+        Ligne = self.env["purchase.order.line"]
+        if "move_dest_ids" in Ligne._fields:
+            lignes = Ligne.search([("move_dest_ids", "in", collecte.ids)])
+            if lignes:
+                lignes.write({"move_dest_ids": [Command.link(neuve.id)]})
+        (collecte | neuve)._recompute_state()
+        return neuve
+
+    def _fma_ranger_sorties_par_lot(self):
+        """Un transfert de collecte par famille d'OF, propre au lot.
+
+        Rend les mouvements qu'on n'a pas pu ranger (reserves, transfert
+        imprime ou valide) : ils restent ou ils sont, et sont listes par
+        « Restructurer par lot ».
+        """
+        self.ensure_one()
+        restes = self.env["stock.move"]
+        for code, ordres in self._fma_familles_d_ordres():
+            if not ordres:
+                continue
+            composants = ordres.move_raw_ids.filtered(
+                lambda m: m.state not in ("done", "cancel"))
+            a_nous = self.env["stock.move"]
+            for collecte in self._fma_collectes_de(ordres):
+                morceau = self._fma_couper_collecte(collecte, composants)
+                if morceau:
+                    a_nous |= morceau
+                else:
+                    restes |= collecte
+            if code == "ASM":
+                # LE VITRAGE SORT PAR AFFAIRE (david, 21/12) : on l'isole du
+                # transfert du lot, il rejoint celui de la commande. Le
+                # chantier re-expedie une palette pour toute l'affaire, et
+                # l'atelier recoit un chariot pour toute l'affaire : deux
+                # transferts par lot n'auraient servi personne.
+                vitrage = a_nous.filtered(
+                    lambda m: m.product_id._fma_classe_matiere()
+                    in CLASSES_REMPLISSAGE)
+                a_nous -= vitrage
+                if vitrage:
+                    restes |= self._fma_ranger_vitrage_affaire(vitrage)
+            if not a_nous:
+                continue
+            reference = self._fma_reference(code)
+            a_nous.write({"reference_ids": [Command.set(reference.ids)]})
+            cible = a_nous.picking_id.filtered(
+                lambda p: not (p.move_ids - a_nous))[:1]
+            if not cible:
+                cible = a_nous[0].picking_id.copy({"move_ids": []})
+            anciens = a_nous.picking_id - cible
+            a_nous.write({"picking_id": cible.id})
+            cible.write({"lot_fabrication_id": self.id,
+                         "origin": "%s %s" % (self.name, code)})
+            vides = anciens.filtered(lambda p: not p.move_ids)
+            if vides:
+                vides.unlink()
+        return restes
+
+    def _fma_ranger_vitrage_affaire(self, collectes):
+        """Un seul transfert vitrage pour toute l'affaire.
+
+        Rend ce qui n'a pas pu etre range.
+        """
+        self.ensure_one()
+        commande = self.sale_order_ids.sorted("id")[:1]
+        if not commande:
+            return self.env["stock.move"]
+        Reference = self.env["stock.reference"].sudo()
+        nom = "%s/VIT" % commande.name
+        reference = Reference.search([("name", "=", nom)], limit=1) \
+            or Reference.create({"name": nom})
+        collectes.write({"reference_ids": [Command.set(reference.ids)]})
+        # Le transfert vitrage deja ouvert pour l'affaire (un autre lot l'a
+        # cree) : on le retrouve par sa reference, pas par le lot — il n'en
+        # porte aucun, puisqu'il les sert tous.
+        cible = self.env["stock.picking"].search([
+            ("reference_ids", "in", reference.ids),
+            ("state", "not in", ("done", "cancel")),
+            ("printed", "=", False),
+            ("picking_type_id", "=", collectes[0].picking_type_id.id),
+        ], limit=1)
+        if not cible:
+            cible = collectes.picking_id.filtered(
+                lambda p: not (p.move_ids - collectes))[:1] \
+                or collectes[0].picking_id.copy({"move_ids": []})
+        anciens = collectes.picking_id - cible
+        collectes.write({"picking_id": cible.id})
+        cible.write({"lot_fabrication_id": False, "origin": nom})
+        anciens.filtered(lambda p: not p.move_ids).unlink()
+        return self.env["stock.move"]
+
     def _fusionner_sorties_matiere(self):
         """Ramene les prelevements du lot a un document par niveau.
 
@@ -1096,6 +1271,11 @@ class FmaLotFabrication(models.Model):
         Encadre : une erreur de regroupement ne doit pas empecher de generer
         les ordres. Au pire le magasin a plusieurs bons, ce qui est genant,
         pas bloquant.
+
+        DEPUIS LE 21/12/2026, « Generer les OF » ne l'appelle plus : c'est
+        _fma_ranger_sorties_par_lot qui range les transferts, un par famille
+        d'OF et par lot. Celle-ci reste pour _apres_ajout_composant, qui n'a
+        qu'un ajout a ranger et non toute la structure du lot.
         """
         self.ensure_one()
         garde = self.env["stock.picking"]
@@ -1127,6 +1307,11 @@ class FmaLotFabrication(models.Model):
         """
         self.ensure_one()
         transferts = self.picking_matiere_ids
+        # LE TRANSFERT VITRAGE NE PORTE AUCUN LOT (21/12/2026) : il les sert
+        # tous. Lui poser le premier lot venu ferait croire au magasin que
+        # les autres n'ont pas de vitrage.
+        transferts = transferts.filtered(
+            lambda p: not (p.origin or "").endswith("/VIT"))
         a_marquer = transferts.filtered(lambda p: not p.lot_fabrication_id)
         if a_marquer:
             a_marquer.lot_fabrication_id = self.id
@@ -1594,7 +1779,7 @@ class FmaLotFabrication(models.Model):
             # mouvements que les etapes suivantes deplacaient encore. Un
             # transfert par famille d'OF du lot n'a de sens qu'une fois les
             # OF definitifs.
-            lot._fusionner_sorties_matiere()
+            lot._fma_ranger_sorties_par_lot()
             lot._sortir_les_debits_du_transfert()
             lot._marquer_sorties_du_lot()
             lot._rattacher_achats()
@@ -2315,14 +2500,14 @@ class FmaLotFabrication(models.Model):
         avant un lundi tomberaient un vendredi soir, et le magasin garnirait
         les casiers pendant le week-end.
 
-        C'est la date du bon de sortie de la quincaillerie et du vitrage —
-        celui que le groupe d'approvisionnement des assemblages a fondu en un
-        seul document. La sortie des profiles, elle, n'est pas concernee :
-        elle suit l'OF de debit, qui les consomme tous.
+        C'est la date des bons de sortie de la quincaillerie et du vitrage.
+        La sortie des profiles, elle, n'est pas concernee : elle suit l'OF de
+        debit, qui les consomme tous.
 
-        Elle datait auparavant les OF de quincaillerie ; ils n'existent plus,
-        mais les lots d'avant en ont encore, et ils sont dates de la meme
-        facon pour ne pas rester en arriere.
+        L'OF DE QUINCAILLERIE EST REVENU le 21/12/2026, un par lot : il est
+        date ici, comme l'etaient ceux d'avant sa suppression. Le transfert
+        vitrage, lui, appartient a toute l'affaire — il ne se laisse pas
+        repousser par un lot plus tardif (cf. plus bas).
 
         Renvoie la date retenue, ou False si rien n'a ete planifie.
         """
@@ -2352,6 +2537,19 @@ class FmaLotFabrication(models.Model):
             # vaut mieux qu'une sortie non datee, qui ne serait jamais
             # preparee.
             cible = depart - timedelta(days=jours)
+
+        # LE TRANSFERT VITRAGE EST CELUI DE TOUTE L'AFFAIRE (21/12/2026) :
+        # chaque lot voudrait le dater, et le dernier planifie gagnait. On ne
+        # repousse JAMAIS une date deja plus tot : le vitrage doit etre la
+        # pour le premier lot qui en a besoin, les suivants s'en accommodent.
+        cible_dt = fields.Datetime.to_datetime(cible)
+        vitrages = sorties.filtered(
+            lambda p: (p.origin or "").endswith("/VIT"))
+        sorties -= vitrages
+        for vitrage in vitrages:
+            actuelle = vitrage.scheduled_date
+            if not actuelle or cible_dt < actuelle:
+                vitrage.scheduled_date = cible_dt
 
         if sorties:
             sorties.write({"scheduled_date": cible})

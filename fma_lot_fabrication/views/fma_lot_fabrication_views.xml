@@ -232,6 +232,22 @@
                                     <field name="state" widget="badge"/>
                                 </list>
                             </field>
+                            <!-- LES TRANSFERTS DU LOT (21/12/2026). Depuis
+                                 qu'il y en a un par famille d'OF, le compteur
+                                 « Sorties matiere » de l'en-tete ne suffit
+                                 plus a dire lequel est lequel : le magasin
+                                 cherche SON bon de casiers, pas la liste de
+                                 tous les bons du lot. -->
+                            <group string="Transferts de collecte">
+                                <group>
+                                    <field name="picking_profile_ids"
+                                           widget="many2many_tags" readonly="1"/>
+                                </group>
+                                <group>
+                                    <field name="picking_quincaillerie_ids"
+                                           widget="many2many_tags" readonly="1"/>
+                                </group>
+                            </group>
                         </page>
 
                         <page string="Planning du cycle" name="cycle">
