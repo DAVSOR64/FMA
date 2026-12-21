@@ -7,8 +7,9 @@
          Il y avait auparavant une page par casier. Meme contenu, lu dans
          l'autre sens — et le magasin faisait un passage par casier la ou il
          en fait maintenant un par article, ce qui est sa facon de travailler.
-         Le numero de casier reste sur chaque ligne : un casier vaut une
-         menuiserie, et porte son numero de serie.
+         Le repere reste sur chaque ligne ; la colonne Casier a ete retiree
+         a la demande du metier (21/12/2026), le nombre de casiers reste en
+         tete de page.
 
          Le detail ne porte que la QUINCAILLERIE. Le vitrage se livre a part,
          les profiles passent par le debit : ni l'un ni l'autre ne se prend en
@@ -115,13 +116,22 @@
                                 </tr>
                             </thead>
                             <tbody>
-                                <tr t-foreach="besoin_complet" t-as="poste">
-                                    <td style="white-space:nowrap"><span t-esc="poste['libelle']"/></td>
-                                    <td style="white-space:nowrap"><span t-field="poste['product'].default_code"/></td>
-                                    <td><span t-field="poste['product'].name"/></td>
-                                    <td class="text-end"><span t-esc="'%.2f' % poste['qty']"/></td>
-                                    <td><span t-field="poste['uom'].name"/></td>
-                                </tr>
+                                <!-- Une ligne sur deux en gris, la premiere
+                                     comprise : l'oeil suit l'article d'un bout a
+                                     l'autre. Le fond est pose sur chaque case et
+                                     non par « table-striped » : wkhtmltopdf ne
+                                     lit pas les variables CSS de Bootstrap 5, la
+                                     rayure n'y sortirait pas. Police inchangee. -->
+                                <t t-foreach="besoin_complet" t-as="poste">
+                                    <t t-set="fond" t-value="'background-color:#d9d9d9;' if poste_index % 2 == 0 else ''"/>
+                                    <tr>
+                                        <td t-att-style="fond + 'white-space:nowrap;'"><span t-esc="poste['libelle']"/></td>
+                                        <td t-att-style="fond + 'white-space:nowrap;font-weight:bold;'"><span t-field="poste['product'].default_code"/></td>
+                                        <td t-att-style="fond + 'font-weight:bold;'"><span t-field="poste['product'].name"/></td>
+                                        <td class="text-end" t-att-style="fond"><span t-esc="'%.2f' % poste['qty']"/></td>
+                                        <td t-att-style="fond"><span t-field="poste['uom'].name"/></td>
+                                    </tr>
+                                </t>
                             </tbody>
                         </table>
                         <p t-if="not besoin_complet" class="text-muted">
@@ -214,42 +224,60 @@
                                 </div>
                             </div>
 
-                            <table class="table table-sm o_main_table">
+                            <!-- table-layout:fixed et aucun « nowrap » : le
+                                 tableau ne peut plus deborder de la page. Un
+                                 emplacement, un casier ou un repere trop long
+                                 l'elargissait, et wkhtmltopdf reduisait alors
+                                 TOUTE la page pour la faire tenir : la partie 3
+                                 sortait plus petit que la partie 1
+                                 (A26-10-09647, 21/12/2026). Un texte long passe
+                                 desormais a la ligne dans sa case.
+                                 La colonne Casier est retiree a la demande du
+                                 metier (21/12/2026) : le repere suffit. -->
+                            <table class="table table-sm o_main_table"
+                                   style="table-layout:fixed;width:100%">
                                 <thead>
                                     <tr>
-                                        <th style="width:13%">Emplacement</th>
-                                        <th style="width:17%">Code article</th>
-                                        <th style="width:33%">Désignation</th>
-                                        <th class="text-end" style="width:9%">Qté&#160;totale</th>
-                                        <th class="text-end" style="width:8%">Qté</th>
-                                        <th style="width:8%">Casier</th>
-                                        <th style="width:12%">Repère</th>
+                                        <th class="text-center" style="width:15%">Emplacement</th>
+                                        <th class="text-center" style="width:18%">Code article</th>
+                                        <th class="text-center" style="width:37%">Désignation</th>
+                                        <th class="text-center" style="width:10%">Qté&#160;totale</th>
+                                        <th class="text-center" style="width:9%">Qté</th>
+                                        <th class="text-center" style="width:11%">Repère</th>
                                     </tr>
                                 </thead>
-                                <tbody>
-                                    <t t-foreach="quincaillerie" t-as="poste">
-                                        <tr t-foreach="poste['detail']" t-as="det">
-                                            <t t-if="det_index == 0">
-                                                <td t-att-rowspan="poste['nb']">
-                                                    <span style="white-space:nowrap" t-esc="poste['emplacement'].name if poste['emplacement'] else ''"/>
-                                                </td>
-                                                <td t-att-rowspan="poste['nb']">
-                                                    <span t-field="poste['article'].default_code"/>
-                                                </td>
-                                                <td t-att-rowspan="poste['nb']">
-                                                    <span t-field="poste['article'].name"/>
-                                                </td>
-                                                <td t-att-rowspan="poste['nb']" class="text-end">
-                                                    <span t-esc="'%.2f' % poste['total']"/>
-                                                </td>
-                                            </t>
-                                            <td class="text-end">
-                                                <span t-esc="'%.2f' % det['qty']"/>
+                                <!-- Un tbody par article : fond alterne
+                                     (sombre, clair) sur tout le bloc, trait
+                                     epais au-dessus de chaque article, et
+                                     l'article ne se coupe pas entre deux pages
+                                     quand il tient sur une seule. -->
+                                <tbody t-foreach="quincaillerie" t-as="poste"
+                                       style="page-break-inside:avoid">
+                                    <t t-set="fond" t-value="'background-color:#d9d9d9;' if poste_index % 2 == 0 else ''"/>
+                                    <t t-set="case" t-value="fond + 'text-align:center;vertical-align:middle;word-wrap:break-word;'"/>
+                                    <tr t-foreach="poste['detail']" t-as="det">
+                                        <t t-set="trait" t-value="'border-top:2px solid #000;' if det_index == 0 else ''"/>
+                                        <t t-if="det_index == 0">
+                                            <td t-att-rowspan="poste['nb']" t-att-style="case + trait">
+                                                <span t-esc="poste['emplacement'].name if poste['emplacement'] else ''"/>
                                             </td>
-                                            <td style="white-space:nowrap"><span t-esc="det['casier']"/></td>
-                                            <td style="white-space:nowrap"><span t-esc="det['repere']"/></td>
-                                        </tr>
-                                    </t>
+                                            <td t-att-rowspan="poste['nb']" t-att-style="case + trait + 'font-weight:bold;'">
+                                                <span t-field="poste['article'].default_code"/>
+                                            </td>
+                                            <td t-att-rowspan="poste['nb']" t-att-style="case + trait + 'font-weight:bold;'">
+                                                <span t-field="poste['article'].name"/>
+                                            </td>
+                                            <td t-att-rowspan="poste['nb']" t-att-style="case + trait">
+                                                <span t-esc="'%.2f' % poste['total']"/>
+                                            </td>
+                                        </t>
+                                        <td t-att-style="case + trait">
+                                            <span t-esc="'%.2f' % det['qty']"/>
+                                        </td>
+                                        <td t-att-style="case + trait">
+                                            <span t-esc="det['repere']"/>
+                                        </td>
+                                    </tr>
                                 </tbody>
                             </table>
                             <p class="text-muted">
