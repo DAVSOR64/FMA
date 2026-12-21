@@ -841,11 +841,69 @@ class FmaLotFabrication(models.Model):
             commande, articles["debit"], picking_type, "debit")
         if debit and self.production_debit_id != debit:
             self.production_debit_id = debit
+        # L'OF DE QUINCAILLERIE, AVANT L'OF D'AFFAIRE (21/12/2026). Il doit
+        # exister pour que le recalage du KIT Assemblage soit autorise
+        # (_fma_of_du_kit), et c'est lui qui adopte la quincaillerie encore
+        # eclatee dans l'OF d'affaire d'une affaire en cours.
+        quincaillerie = Production.browse()
+        if articles["assemblage"]:
+            quincaillerie = self._fma_chantier_of_quincaillerie(
+                commande, articles["assemblage"], picking_type)
         assemblage = self._chantier_of_de_l_affaire(
             commande, articles["affaire"], picking_type, "assemblage")
 
         self._chantier_ecarter_ancien_of_debit(debit)
-        return debit | assemblage
+        return debit | quincaillerie | assemblage
+
+    def _fma_chantier_of_quincaillerie(self, commande, kit, picking_type):
+        """L'OF du KIT Assemblage. Adopte la quincaillerie deja eclatee dans
+        l'OF d'affaire, plutot que de la racheter.
+
+        DEUX CAS, UN SEUL CHEMIN. Sur une affaire neuve, le KIT Assemblage
+        est une nomenclature normale : son OF nait avec ses composants, et il
+        n'y a rien a adopter. Sur une affaire en cours, l'OF d'affaire porte
+        encore la quincaillerie piece par piece, heritee du temps ou le kit
+        etait phantom : on la DEPLACE, avec son chainage, ses collectes et
+        ses achats. Racheter aurait double l'achat.
+        """
+        self.ensure_one()
+        Production = self.env["mrp.production"]
+        bom = commande._fma_bom_de(kit)
+        existant = self._chantier_of_existant(kit)
+        if existant:
+            return existant
+        affaire = self.production_ids.filtered(
+            lambda p: p.fma_of_affaire and p.state == "confirmed")[:1]
+        a_adopter = affaire.move_raw_ids.filtered(
+            lambda m: m.state not in ("done", "cancel") and not m.picked
+            and m.bom_line_id.bom_id == bom)
+        vals = self._common_production_vals(picking_type)
+        vals.update({
+            "product_id": kit.id,
+            "product_qty": 1.0,
+            uom_fname(Production): kit.uom_id.id,
+            "bom_id": bom.id if bom else False,
+            "lot_production_type": "quincaillerie",
+            "fma_of_affaire": False,
+            "reference_ids": [Command.set(self._fma_reference("QUI").ids)],
+        })
+        ordre = Production.create(vals)
+        if a_adopter:
+            # Ses composants viennent de l'OF d'affaire, pas de la
+            # nomenclature : on jette les brouillons crees par Odoo AVANT de
+            # confirmer, sinon la matiere serait demandee deux fois.
+            ordre.move_raw_ids.unlink()
+            ordre.action_confirm()
+            a_adopter.write({"raw_material_production_id": ordre.id})
+            # L'OF d'affaire consomme desormais le KIT Assemblage en une
+            # ligne. Le recalage est fait ICI, et non par _fma_recaler_les_of
+            # qui l'ecartait tant que cet OF n'existait pas.
+            affaire.action_update_bom()
+            affaire.move_raw_ids.filtered(
+                lambda m: m.state == "draft")._action_confirm()
+        else:
+            ordre.action_confirm()
+        return ordre
 
     def _chantier_of_de_l_affaire(self, commande, article, picking_type,
                                   type_of):

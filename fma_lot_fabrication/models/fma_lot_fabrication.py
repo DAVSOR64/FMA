@@ -3691,11 +3691,16 @@ class FmaLotFabrication(models.Model):
         c'est lui qui dit ce qu'on va monter, et la nomenclature n'est plus
         que ce qui etait prevu.
 
-        ``explode`` eclate le KIT Assemblage, qui est une nomenclature
-        phantom ACTIVE : ses pieces remontent donc une a une. Le KIT Debit en
-        est ecarte — il ne sort pas du stock, il vient de la scie — par son
-        marqueur de semi-fini comme ailleurs, et par ``fma_kit_affaire`` pour
-        les articles d'avant ce marqueur.
+        LE KIT ASSEMBLAGE N'EST PLUS ECLATE PAR ``explode`` (21/12/2026) :
+        il est devenu une nomenclature NORMALE, et ``explode`` n'ouvre que
+        les phantom. Sa ligne remonterait donc telle quelle — « KIT
+        Assemblage : 1 » a la place de la quincaillerie. On ouvre sa
+        nomenclature nous-memes, ce qui rend exactement ce que l'ancien
+        eclatement rendait.
+
+        Le KIT Debit, lui, reste ecarte — il ne sort pas du stock, il vient
+        de la scie — par son marqueur de semi-fini comme ailleurs, et par
+        ``fma_kit_affaire`` pour les articles d'avant ce marqueur.
         """
         self.ensure_one()
         if not commande:
@@ -3713,8 +3718,20 @@ class FmaLotFabrication(models.Model):
             if (article.fma_semi_fini == "debit"
                     or article.fma_kit_affaire == "debit"):
                 continue
+            quantite = donnees.get("qty", 0.0)
+            if article.fma_kit_affaire == "assemblage":
+                kit_bom = commande._fma_bom_de(article)
+                if kit_bom:
+                    for ligne_kit in kit_bom.bom_line_ids:
+                        if not ligne_kit.product_id:
+                            continue
+                        composants.append((
+                            ligne_kit.product_id,
+                            ligne_kit.product_qty * quantite,
+                            ligne_kit.product_uom_id))
+                    continue
             composants.append(
-                (article, donnees.get("qty", 0.0), bom_line.product_uom_id))
+                (article, quantite, bom_line.product_uom_id))
         return composants
 
     def _besoin_matiere_prevu_menuiserie(self, commande, produit):
@@ -3789,10 +3806,28 @@ class FmaLotFabrication(models.Model):
         commande = self.sale_order_ids.sorted("id")[:1]
 
         # 1. LE TOTAL. L'ordre d'affaire fait foi des qu'il existe.
+        #
+        # DEPUIS LE 21/12, IL SE LIT SUR DEUX ORDRES. Le KIT Assemblage n'est
+        # plus eclate dans l'OF d'affaire : celui-ci n'en porte plus qu'une
+        # ligne, et la quincaillerie vit dans l'OF de quincaillerie du lot.
+        # On ecarte donc les articles de kit de l'OF d'affaire — sinon le
+        # document annoncerait « KIT Assemblage : 1 » a la place de la
+        # quincaillerie — et on ajoute les composants de l'OF de
+        # quincaillerie. La somme est exactement celle d'avant.
         ordre = self.production_ids.filtered(
             lambda p: p.fma_of_affaire and p.state != "cancel")[:1]
-        source = (self._composants_reels(ordre, 1) if ordre
-                  else self._besoin_matiere_prevu_affaire(commande))
+        quincaillerie = self.production_quincaillerie_ids.filtered(
+            lambda p: p.state != "cancel")[:1]
+        if ordre:
+            source = [
+                (article, qty, uom)
+                for article, qty, uom in self._composants_reels(ordre, 1)
+                if not article.fma_kit_affaire
+            ]
+            if quincaillerie:
+                source += self._composants_reels(quincaillerie, 1)
+        else:
+            source = self._besoin_matiere_prevu_affaire(commande)
         total = {}
         for article, qty, uom in source:
             if not article or not qty:
