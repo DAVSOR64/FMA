@@ -148,6 +148,23 @@
                             <field name="date_planned_start"/>
                             <field name="date_fin_fab"/>
                             <field name="logikal_ref"/>
+                            <!-- LA COMPLEXITE QUE LOGIKAL N'A PAS DONNEE
+                                 (21/12/2026) : visible en tete seulement
+                                 quand une ligne n'en porte aucune, ou quand
+                                 quelqu'un a deja saisi la sienne. Deux fois
+                                 le meme champ, pour l'avoir en orange tant
+                                 qu'il est vide : « decoration-warning » n'est
+                                 lu que dans une liste, jamais dans un
+                                 formulaire. -->
+                            <field name="fma_complexite_saisie_id"
+                                   options="{'no_create': True, 'no_open': True}"
+                                   class="text-warning"
+                                   invisible="fma_nb_lignes_sans_complexite == 0 or fma_complexite_saisie_id"
+                                   readonly="state in ('done', 'cancel')"/>
+                            <field name="fma_complexite_saisie_id"
+                                   options="{'no_create': True, 'no_open': True}"
+                                   invisible="not fma_complexite_saisie_id"
+                                   readonly="state in ('done', 'cancel')"/>
                         </group>
                         <group>
                             <label for="menuiserie_qty"/>
@@ -220,6 +237,11 @@
                         <page string="Planning du cycle" name="cycle">
                             <group>
                                 <group>
+                                    <field name="fma_complexite_saisie_id"
+                                           options="{'no_create': True, 'no_open': True}"
+                                           readonly="state in ('done', 'cancel')"/>
+                                    <field name="fma_nb_lignes_sans_complexite"
+                                           invisible="fma_nb_lignes_sans_complexite == 0"/>
                                     <field name="fma_cycle_niveau_id"/>
                                     <field name="fma_cycle_nb_menuiseries"/>
                                     <field name="fma_cycle_id"/>
