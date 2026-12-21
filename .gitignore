@@ -127,3 +127,6 @@ dmypy.json
 
 # Pyre type checker
 .pyre/
+
+# Artefacts macOS (un .DS_Store a ete commite par megarde le 21/12/2026)
+.DS_Store
