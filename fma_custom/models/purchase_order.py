@@ -261,6 +261,14 @@ class PurchaseOrder(models.Model):
                 lignes.with_context(fma_rattachement_auto=True).write(
                     {"fma_sale_order_id": achat.fma_sale_order_id.id})
 
+    # LE DECORATEUR EST OBLIGATOIRE ICI (22/12/2026). Ce create() PARCOURT
+    # vals_list avant super() : sans @api.model_create_multi, un appelant qui
+    # passe un dict unique — c'est le cas de _run_buy(), donc de tout achat
+    # MTO declenche par l'approvisionnement — fait iterer enumerate() sur les
+    # CLES du dict, et vals.get() lève alors « 'str' object has no attribute
+    # 'get' ». L'absence du decorateur a mis la production a terre le
+    # 22/12/2026 : le registre ne chargeait plus.
+    @api.model_create_multi
     def create(self, vals_list):
         # L'ACHETEUR PAR DEFAUT, ICI AUSSI. default_get ne passe que par
         # l'interface ; l'approvisionnement appelle create() avec ses propres
