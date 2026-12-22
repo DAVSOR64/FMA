@@ -197,14 +197,45 @@ class TestAffaireChantierKits(TransactionCase):
         self.assertEqual(self._minutes(bom, "DEBIT"), 20.0, "5 + 3 × 5")
 
     def test_11_le_kit_assemblage_est_un_phantom_de_quincaillerie(self):
+        """PHANTOM, ET C'EST CE QUI FAIT SUIVRE L'OF D'ASSEMBLAGE.
+
+        Le lire comme un détail de paramétrage a coûté une régression le
+        21/12/2026 : passé en « normal » pour être fabriqué par un OF de
+        quincaillerie, le kit a cessé d'être trouvé par ``_fma_of_du_kit``,
+        dont la seconde recherche — celle qui remonte du kit à l'OF qui
+        l'éclate — est gardée par ``if self.type == "phantom"``. Corriger le
+        kit ne touchait donc plus l'OF d'assemblage.
+
+        Le test 62 l'avait dit, et on l'avait réécrit au lieu de l'écouter.
+        """
         self.commande._fma_sync_affaire_chantier()
         kit = self._article("-ASM")
         bom = self._bom(kit)
-        self.assertEqual(bom.type, "phantom",
-                         "en normal, il ferait un troisième ordre")
+        self.assertEqual(
+            bom.type, "phantom",
+            "en normal, corriger le kit ne touche plus l'OF d'assemblage")
         self.assertEqual(self._quantite(bom, self.vis), 8.0, "2 + 3 × 2")
         self.assertFalse(kit.product_tmpl_id.is_storable)
         self.assertFalse(kit.product_tmpl_id.route_ids)
+
+    def test_11b_le_kit_assemblage_pilote_bien_l_of_d_assemblage(self):
+        """LE GARDE-FOU DIRECT, celui qui manquait.
+
+        Il ne mesure pas un type ni un effet : il mesure LE LIEN. Odoo ne le
+        connaît pas — il éclate le phantom à la création de l'OF, qui ne
+        garde aucune trace du kit —, c'est ``_fma_of_du_kit`` qui le
+        reconstitue en remontant aux nomenclatures qui citent le kit.
+
+        Toute modification qui casse ce lien casse le report des corrections
+        de quincaillerie sur l'atelier, et ce test tombe.
+        """
+        self._generer()
+        bom = self._bom(self._article("-ASM"))
+        assemblage = self._of("assemblage")
+        self.assertTrue(assemblage)
+        self.assertIn(
+            assemblage, bom._fma_of_du_kit(),
+            "le KIT Assemblage doit piloter l'OF qui l'éclate")
 
     def test_12_l_affaire_porte_les_deux_kits_et_le_remplissage(self):
         self.commande._fma_sync_affaire_chantier()
