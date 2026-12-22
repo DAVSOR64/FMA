@@ -8,3 +8,4 @@ from . import test_plafond_menuiseries
 from . import test_besoin_matiere_chantier
 from . import test_complexite_saisie
 from . import test_messages_coupes
+from . import test_sans_of_quincaillerie

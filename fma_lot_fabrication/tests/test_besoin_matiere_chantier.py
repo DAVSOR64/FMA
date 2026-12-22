@@ -223,15 +223,10 @@ class TestBesoinMatiereChantier(TransactionCase):
         self.assertEqual(ecart, [(self.vis, 1.0)])
 
     def test_14_une_vis_retiree_donne_un_ecart_negatif(self):
-        """Un retrait se lit aussi : le casier AFFAIRE porte -1.
-
-        La vis se retire de l'OF DE QUINCAILLERIE depuis le 21/12 : l'OF
-        d'affaire ne porte plus la quincaillerie pièce par pièce, il
-        consomme le KIT Assemblage en une ligne.
-        """
+        """Un retrait se lit aussi : le casier AFFAIRE porte -1."""
         self.lot._chantier_generer_les_deux_of()
-        ordre = self.lot.production_quincaillerie_ids.filtered(
-            lambda p: p.state != "cancel")[:1]
+        ordre = self.lot.production_ids.filtered(
+            lambda p: p.fma_of_affaire and p.state != "cancel")[:1]
         mouvement = ordre.move_raw_ids.filtered(
             lambda m: m.product_id == self.vis)[:1]
         self.assertTrue(mouvement)

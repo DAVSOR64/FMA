@@ -1,16 +1,21 @@
 # -*- coding: utf-8 -*-
-"""Le composant repris par l'OF de quincaillerie se souvient de son casier.
+"""Le composant deplace se souvient du casier qu'il garnit.
 
-L'OF de quincaillerie du lot (21/12/2026) n'achete rien de neuf : il ADOPTE
-les composants de quincaillerie des OF d'assemblage. Un mouvement deplace
-garde son chainage — sa collecte, son achat, sa reception —, mais il quitte
-l'OF d'assemblage, c'est-a-dire le CASIER.
+POURQUOI CE CHAMP SURVIT A CE QUI L'A FAIT NAITRE. L'OF de quincaillerie du
+21/12/2026 adoptait les composants des OF d'assemblage : le mouvement gardait
+son chainage — sa collecte, son achat, sa reception — mais quittait l'OF
+d'assemblage, c'est-a-dire le CASIER. Ce champ le retenait, pour que le PDF
+« Besoin matiere » continue de dire quoi mettre dans quel casier.
 
-Or le PDF « Besoin matiere » lit la quincaillerie casier par casier sur les
-OF d'assemblage. Sans ce champ, le detail par repere se viderait le jour de
-la bascule : le total resterait juste, mais le magasin ne saurait plus dans
-quel casier mettre quoi. On garde donc, sur le mouvement, l'OF d'assemblage
-qu'il garnit.
+Le metier n'a pas voulu de cet ordre (22/12/2026) : il demandait un
+TRANSFERT de quincaillerie par lot, pas un ordre de plus. Le champ devient
+alors ce qui permet de DEFAIRE proprement — rendre chaque composant a son OF
+d'assemblage sans rien racheter, cf.
+``fma.lot.fabrication._fma_retirer_of_quincaillerie`` et la migration
+19.0.1.122.0.
+
+Il reste declare une fois la reprise passee : il vaut trace, et un lot en
+cours peut encore en porter.
 """
 from odoo import fields, models
 

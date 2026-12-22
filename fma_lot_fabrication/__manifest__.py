@@ -349,7 +349,24 @@
     #   simulation qui ecrit, lit, puis annule par point de reprise.
     #   LE NUMERO SAUTE .18 A .20 : ils etaient reserves aux consignes du
     #   17/12 et aux deux documents du 21/12 que celle-ci remplace.
-    "version": "19.0.1.121.0",
+    # 1.122.0 (22/12/2026) : PAS D'OF DE QUINCAILLERIE. La veille en
+    #   creait un par lot ; le metier n'en veut aucun. Ce qu'il demandait
+    #   est UN TRANSFERT de quincaillerie par lot : le magasin prepare un
+    #   bon, l'atelier declare un ordre, et la quincaillerie n'a besoin que
+    #   du bon. Elle reste donc consommee par l'OF d'assemblage de SA
+    #   menuiserie — ce qui garde le lien casier / menuiserie — et le
+    #   rangement des sorties la reunit sous « <lot> QUI ».
+    #   Chantier : le KIT Assemblage redevient PHANTOM (une nomenclature
+    #   normale EST un ordre de plus), et l'OF d'affaire reprend la
+    #   quincaillerie eclatee.
+    #   La migration defait les ordres nes le 21/12 : chaque composant
+    #   retourne a son OF d'assemblage par fma_of_origine_id, et l'ordre vide
+    #   est ANNULE — mrp.production n'a pas de champ « active », un OF ne
+    #   s'archive pas.
+    #   Le transfert ne se cherche plus par « reference_ids » : ce champ est
+    #   porte par le mouvement et par l'ordre, rien ne dit qu'un transfert en
+    #   porte un en 19.0.
+    "version": "19.0.1.122.0",
     "category": "Manufacturing",
     "summary": "Mise en lot des menuiseries : commerce (devis) -> production (OF debit + OF assemblage)",
     "description": """
