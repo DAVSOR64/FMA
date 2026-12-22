@@ -57,24 +57,41 @@ def _remettre_les_kits_en_phantom(env):
 
 
 def _recaler_les_of_des_kits(env, kits):
-    """Recale UNE fois les OF que ces kits pilotent, et dit ce qui resiste."""
+    """Recale UNE fois les OF que ces kits pilotent, et dit ce qui resiste.
+
+    UN SAVEPOINT PAR KIT, et aucune exception ne remonte. Recaler un OF
+    reecrit ses composants, donc declenche l'approvisionnement de ceux qui
+    s'ajoutent : c'est une cascade longue, qui traverse tout le code achat.
+    Si elle casse sur UNE affaire, les autres doivent passer et la montee de
+    version doit aboutir — le 22/12/2026, une erreur a ce point precis a
+    empeche le registre de charger, c'est-a-dire mis la production a terre.
+    Une reparation qui echoue se reprend ; un Odoo qui ne demarre plus, non.
+    """
     for kit in kits:
-        ordres = kit._fma_of_du_kit()
-        if not ordres:
-            continue
-        # _fma_dire_of_fige est muet depuis la coupure des messages
-        # (1.121.0) : on ecrit l'avertissement nous-memes, ici, sinon un OF
-        # deja lance resterait faux sans que personne ne le sache.
-        for ordre in ordres.filtered(lambda p: p._fma_of_fige()):
-            _logger.warning(
-                "OF deja lance, NON recale — a reprendre a la main : %s "
-                "(kit %s)", ordre.name, kit.product_tmpl_id.display_name)
-        touches = kit._fma_recaler_les_of()
-        if touches:
-            _logger.info(
-                "Kit %s : OF recale(s) — %s",
-                kit.product_tmpl_id.display_name,
-                ", ".join(touches.mapped("name")))
+        nom = kit.product_tmpl_id.display_name
+        try:
+            with env.cr.savepoint():
+                ordres = kit._fma_of_du_kit()
+                if not ordres:
+                    continue
+                # _fma_dire_of_fige repasse par message_post, mais on ecrit
+                # AUSSI dans le log : pendant une migration, personne ne
+                # regarde un fil de discussion.
+                for ordre in ordres.filtered(lambda p: p._fma_of_fige()):
+                    _logger.warning(
+                        "OF deja lance, NON recale — a reprendre a la main : "
+                        "%s (kit %s)", ordre.name, nom)
+                touches = kit._fma_recaler_les_of()
+                if touches:
+                    _logger.info(
+                        "Kit %s : OF recale(s) — %s", nom,
+                        ", ".join(touches.mapped("name")))
+        except Exception:  # noqa: BLE001 — jamais fatal, cf. docstring
+            env.invalidate_all()
+            _logger.exception(
+                "Kit %s : le recalage a echoue, il est ANNULE pour ce kit "
+                "seul. Le type phantom, lui, est pose : « Recalculer "
+                "l'affaire » depuis la commande finira le travail.", nom)
 
 
 def _defaire_les_of_de_quincaillerie(env):
@@ -131,7 +148,19 @@ def migrate(cr, version):
     # D'ABORD defaire les ordres, ENSUITE recaler : recaler un OF d'affaire
     # dont les composants sont encore portes par un OF de quincaillerie les
     # recreerait en double.
-    _defaire_les_of_de_quincaillerie(env)
+    try:
+        with env.cr.savepoint():
+            _defaire_les_of_de_quincaillerie(env)
+    except Exception:  # noqa: BLE001 — jamais fatal, cf. l'en-tete
+        env.invalidate_all()
+        _logger.exception(
+            "Les OF de quincaillerie n'ont PAS ete defaits ; la montee de "
+            "version continue. Lancez « Restructurer par lot » sur les lots "
+            "concernes.")
+    # L'UPDATE du type n'est PAS dans un savepoint qu'on pourrait perdre :
+    # c'est lui, et lui seul, qui remet en marche le report des corrections
+    # de kit sur les OF. Il ne depend d'aucun calcul, donc il ne peut pas
+    # echouer pour les raisons qui font echouer un recalage.
     kits = _remettre_les_kits_en_phantom(env)
     if kits:
         _recaler_les_of_des_kits(env, kits)
