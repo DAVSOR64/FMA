@@ -15,21 +15,71 @@ CE QU'ELLE NE TOUCHE PAS, et qu'elle ECRIT DANS LE LOG plutot que de forcer :
 un composant deja preleve, un ordre deja lance. Ces lots restent a regarder
 a la main — ils sont nommes dans le log.
 
-LES KITS CHANTIER ne sont pas reecrits ici : « Recalculer l'affaire » ou le
-prochain import les remettent en phantom, et les reecrire en masse
-declencherait un recalage de tous les OF d'affaire de la base. Les affaires
-concernees sont celles generees le 21/12 ; elles sont listees dans le log.
+ELLE REMET AUSSI LES KITS ASSEMBLAGE EN PHANTOM, et c'est le point qui fait
+que « modifier le kit met a jour l'OF » refonctionne. Le 21/12 les a passes
+« normal » EN BASE : livrer le code corrige ne suffit pas, car
+``_fma_of_du_kit()`` ne remonte du kit vers l'OF qui l'eclate que si le kit
+est phantom. Tant que la colonne vaut « normal », corriger la quincaillerie
+ne recale rien. Le type est donc remis en SQL — aucun calcul declenche, donc
+aucun recalage de masse sur la base entiere —, puis les OF de ces kits-la,
+et d'eux seuls, sont recales une fois pour recevoir les composants eclates
+a la place de la ligne « KIT Assemblage ».
 """
 import logging
 
 _logger = logging.getLogger(__name__)
 
 
-def migrate(cr, version):
-    from odoo import api, SUPERUSER_ID
-    env = api.Environment(cr, SUPERUSER_ID, {})
-    Production = env["mrp.production"]
+def _remettre_les_kits_en_phantom(env):
+    """Rend phantom les KIT Assemblage passes « normal » le 21/12.
 
+    L'ecriture est faite en SQL VOLONTAIREMENT : par l'ORM, elle appellerait
+    ``_set_outdated_bom_in_productions()`` kit par kit pendant la migration,
+    donc un recalage en pleine montee de version. On pose la colonne, puis on
+    recale nous-memes, une fois, en le voyant passer dans le log.
+    """
+    Bom = env["mrp.bom"]
+    kits = Bom.search([
+        ("product_tmpl_id.fma_kit_affaire", "=", "assemblage"),
+        ("type", "=", "normal"),
+    ])
+    if not kits:
+        _logger.info("KIT Assemblage : aucun n'est reste en « normal ».")
+        return Bom.browse()
+    env.cr.execute(
+        "UPDATE mrp_bom SET type = 'phantom' WHERE id IN %s",
+        (tuple(kits.ids),))
+    env.invalidate_all()
+    _logger.info(
+        "KIT Assemblage remis en phantom (%s) : %s", len(kits),
+        ", ".join(kits.mapped("product_tmpl_id.display_name")))
+    return kits
+
+
+def _recaler_les_of_des_kits(env, kits):
+    """Recale UNE fois les OF que ces kits pilotent, et dit ce qui resiste."""
+    for kit in kits:
+        ordres = kit._fma_of_du_kit()
+        if not ordres:
+            continue
+        # _fma_dire_of_fige est muet depuis la coupure des messages
+        # (1.121.0) : on ecrit l'avertissement nous-memes, ici, sinon un OF
+        # deja lance resterait faux sans que personne ne le sache.
+        for ordre in ordres.filtered(lambda p: p._fma_of_fige()):
+            _logger.warning(
+                "OF deja lance, NON recale — a reprendre a la main : %s "
+                "(kit %s)", ordre.name, kit.product_tmpl_id.display_name)
+        touches = kit._fma_recaler_les_of()
+        if touches:
+            _logger.info(
+                "Kit %s : OF recale(s) — %s",
+                kit.product_tmpl_id.display_name,
+                ", ".join(touches.mapped("name")))
+
+
+def _defaire_les_of_de_quincaillerie(env):
+    """Rend les composants a leur OF d'assemblage et annule l'ordre vide."""
+    Production = env["mrp.production"]
     ordres = Production.search([
         ("lot_production_type", "=", "quincaillerie"),
         ("state", "not in", ("done", "cancel")),
@@ -74,10 +124,14 @@ def migrate(cr, version):
     for ligne in bloques:
         _logger.warning("Quincaillerie non rendue — %s", ligne)
 
-    affaires = ordres.lot_fabrication_id.sale_order_ids.filtered(
-        lambda c: c.order_line.product_id.filtered("fma_kit_affaire"))
-    if affaires:
-        _logger.info(
-            "Affaires Chantier dont le KIT Assemblage est a remettre en "
-            "phantom (« Recalculer l'affaire ») : %s",
-            ", ".join(affaires.mapped("name")))
+
+def migrate(cr, version):
+    from odoo import api, SUPERUSER_ID
+    env = api.Environment(cr, SUPERUSER_ID, {})
+    # D'ABORD defaire les ordres, ENSUITE recaler : recaler un OF d'affaire
+    # dont les composants sont encore portes par un OF de quincaillerie les
+    # recreerait en double.
+    _defaire_les_of_de_quincaillerie(env)
+    kits = _remettre_les_kits_en_phantom(env)
+    if kits:
+        _recaler_les_of_des_kits(env, kits)

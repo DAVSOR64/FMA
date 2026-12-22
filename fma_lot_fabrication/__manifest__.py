@@ -363,6 +363,12 @@
     #   retourne a son OF d'assemblage par fma_of_origine_id, et l'ordre vide
     #   est ANNULE — mrp.production n'a pas de champ « active », un OF ne
     #   s'archive pas.
+    #   Elle REMET AUSSI EN PHANTOM les KIT Assemblage que le 21/12 a
+    #   passes « normal » en base, et recale les OF de ces kits-la : sans
+    #   cet UPDATE, livrer le code corrige ne suffisait pas — corriger une
+    #   nomenclature de quincaillerie ne se reportait toujours pas sur l'OF,
+    #   car _fma_of_du_kit() ne remonte du kit vers l'OF qui l'eclate que si
+    #   le kit est phantom.
     #   Le transfert ne se cherche plus par « reference_ids » : ce champ est
     #   porte par le mouvement et par l'ordre, rien ne dit qu'un transfert en
     #   porte un en 19.0.

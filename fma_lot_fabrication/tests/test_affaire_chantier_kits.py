@@ -237,6 +237,35 @@ class TestAffaireChantierKits(TransactionCase):
             assemblage, bom._fma_of_du_kit(),
             "le KIT Assemblage doit piloter l'OF qui l'éclate")
 
+    def test_11c_un_kit_reste_en_normal_en_base_casse_le_report(self):
+        """LA PANNE DU 21/12 REPRODUITE, ET SA RUSTINE VERIFIEE.
+
+        Livrer le code corrigé ne suffisait pas : les kits créés le 21/12
+        ont gardé ``type = 'normal'`` EN BASE, et dans cet état
+        ``_fma_of_du_kit`` ne remonte plus à l'OF qui éclate le kit. C'est
+        ce que la migration 19.0.1.122.0 répare par un UPDATE.
+
+        La première moitié du test prouve la panne — sans elle, on ne
+        saurait pas que la rustine sert à quelque chose ; la seconde prouve
+        que remettre le type suffit à rétablir le lien.
+        """
+        self._generer()
+        bom = self._bom(self._article("-ASM"))
+        assemblage = self._of("assemblage")
+        self.env.cr.execute(
+            "UPDATE mrp_bom SET type = 'normal' WHERE id = %s", (bom.id,))
+        self.env.invalidate_all()
+        self.assertNotIn(
+            assemblage, bom._fma_of_du_kit(),
+            "en « normal », le lien kit -> OF est bien perdu : c'est la "
+            "panne que la migration répare")
+        self.env.cr.execute(
+            "UPDATE mrp_bom SET type = 'phantom' WHERE id = %s", (bom.id,))
+        self.env.invalidate_all()
+        self.assertIn(
+            assemblage, bom._fma_of_du_kit(),
+            "remettre le type rétablit le report sur l'OF d'assemblage")
+
     def test_12_l_affaire_porte_les_deux_kits_et_le_remplissage(self):
         self.commande._fma_sync_affaire_chantier()
         bom = self._bom(self._article())
