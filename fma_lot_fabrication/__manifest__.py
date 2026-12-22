@@ -369,6 +369,10 @@
     #   nomenclature de quincaillerie ne se reportait toujours pas sur l'OF,
     #   car _fma_of_du_kit() ne remonte du kit vers l'OF qui l'eclate que si
     #   le kit est phantom.
+    #   L'avertissement « OF demarre, il n'a PAS ete recale » repasse par
+    #   message_post, PAR EXCEPTION a la coupure de 1.121.0 : c'est le seul
+    #   endroit ou l'on apprend qu'un OF lance porte une nomenclature
+    #   perimee, et il appelle une decision humaine.
     #   Le transfert ne se cherche plus par « reference_ids » : ce champ est
     #   porte par le mouvement et par l'ordre, rien ne dit qu'un transfert en
     #   porte un en 19.0.

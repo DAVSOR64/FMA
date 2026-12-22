@@ -673,6 +673,36 @@ class TestAffaireChantierKits(TransactionCase):
         self.assertGreater(len(debit.message_ids), avant,
                            "mais une note doit le dire")
 
+    def test_64b_l_of_demarre_parle_meme_messages_coupes(self):
+        """L'EXCEPTION A LA COUPURE DES MESSAGES, et son garde-fou.
+
+        La coupure de 1.121.0 vise le bruit. Celle-ci n'en est pas : c'est
+        le seul endroit où l'on apprend qu'un OF lancé porte désormais une
+        nomenclature périmée, et quelqu'un doit trancher. La taire revient à
+        livrer la pièce fausse en silence — donc elle passe par
+        ``message_post``, interrupteur ou pas, et ce test l'exige.
+        """
+        self.env["ir.config_parameter"].sudo().set_param(
+            "fma_lot_fabrication.messages_automatiques", "0")
+        self.addCleanup(
+            self.env["ir.config_parameter"].sudo().set_param,
+            "fma_lot_fabrication.messages_automatiques", "1")
+        self._generer()
+        debit = self._of("debit")
+        debit.move_raw_ids.filtered(
+            lambda m: m.product_id == self.profile).picked = True
+        avant = len(debit.message_ids)
+
+        bom = self._bom(self._article("-DEB"))
+        bom.bom_line_ids.filtered(
+            lambda l: l.product_id == self.profile).product_qty = 9.0
+
+        self.assertEqual(self._consomme(debit, self.profile), 3.0,
+                         "un OF démarré ne bouge toujours pas")
+        self.assertGreater(
+            len(debit.message_ids), avant,
+            "l'avertissement doit passer malgré les messages coupés")
+
     def test_65_une_nomenclature_diffus_ne_recale_rien(self):
         """Ce code ne doit jamais toucher au Diffus."""
         self._generer()

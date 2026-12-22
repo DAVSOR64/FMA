@@ -1008,6 +1008,13 @@ class MrpBom(models.Model):
         Des pieces sont peut-etre deja coupees ou montees ; recalculer ses
         composants effacerait ce que l'atelier a pointe. Le signaler est la
         seule chose utile : quelqu'un doit decider.
+
+        MESSAGE_POST ET PAS _fma_note, PAR EXCEPTION (22/12/2026). La
+        coupure des messages (1.121.0) vise le bruit : les notes de routine
+        que personne ne lit. Celle-ci n'en est pas une — c'est le seul
+        endroit ou l'on apprend qu'un OF porte une nomenclature perimee et
+        qu'il faut trancher a la main. La taire, c'est livrer la piece
+        fausse en silence.
         """
         self.ensure_one()
         message = _(
@@ -1015,9 +1022,9 @@ class MrpBom(models.Model):
             "— il n'a PAS été recalé. Vérifiez à la main ce qui doit "
             "changer.",
             kit=self.product_tmpl_id.display_name, of=ordre.display_name)
-        ordre._fma_note(body=message)
+        ordre.message_post(body=message)
         if ordre.lot_fabrication_id:
-            ordre.lot_fabrication_id._fma_note(body=message)
+            ordre.lot_fabrication_id.message_post(body=message)
 
 
 class MrpProduction(models.Model):
