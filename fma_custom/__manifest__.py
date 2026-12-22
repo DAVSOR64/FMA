@@ -29,7 +29,14 @@
     # endroit. Deux reglages de societe, renseignes en post-migrate.
     # 19.0.1.9.1 : Chantier : les lignes de menuiseries ne portent plus de besoin dans le PRI.
     # Tout le cout passe par les OF de l'affaire, sinon la matiere compte deux fois.
-    "version": "19.0.1.9.1",
+    # 19.0.1.9.2 (22/12/2026) : le create() des achats recoit enfin
+    # @api.model_create_multi. Il PARCOURT vals_list avant super() : sans le
+    # decorateur, un appelant qui passe un dict unique — stock.rule._run_buy(),
+    # donc tout achat MTO ne de l'approvisionnement — faisait iterer
+    # enumerate() sur les CLES du dict, et vals.get() levait « 'str' object
+    # has no attribute 'get' ». Le build de production du 22/12 a echoue
+    # dessus : le registre ne chargeait plus.
+    "version": "19.0.1.9.2",
     # « custom_sale_order » : il pose l'onglet du cout MOD reel, ou le
     # prix de revient vient se loger. On herite de la vue qui CREE
     # l'onglet, jamais d'une vue sœur.
