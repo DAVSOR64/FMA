@@ -196,25 +196,75 @@ class TestAffaireChantierKits(TransactionCase):
                          "les barres du besoin matière, telles quelles")
         self.assertEqual(self._minutes(bom, "DEBIT"), 20.0, "5 + 3 × 5")
 
-    def test_11_le_kit_assemblage_est_une_nomenclature_normale(self):
-        """Normale, et produite par l'OF de quincaillerie du lot (21/12/2026).
+    def test_11_le_kit_assemblage_est_un_phantom_de_quincaillerie(self):
+        """PHANTOM, ET C'EST CE QUI FAIT SUIVRE L'OF D'ASSEMBLAGE.
 
-        En phantom, Odoo l'éclatait dans l'OF d'affaire : la quincaillerie y
-        arrivait pièce par pièce, et le magasin n'avait aucun ordre de
-        quincaillerie à préparer. Le troisième ordre qu'on évitait est
-        devenu celui qu'on veut.
+        Le lire comme un détail de paramétrage a coûté une régression le
+        21/12/2026 : passé en « normal » pour être fabriqué par un OF de
+        quincaillerie, le kit a cessé d'être trouvé par ``_fma_of_du_kit``,
+        dont la seconde recherche — celle qui remonte du kit à l'OF qui
+        l'éclate — est gardée par ``if self.type == "phantom"``. Corriger le
+        kit ne touchait donc plus l'OF d'assemblage.
 
-        Le kit reste non stockable et sans route : sa consommation par l'OF
-        d'affaire ne réserve rien et ne déclenche aucun achat.
+        Le test 62 l'avait dit, et on l'avait réécrit au lieu de l'écouter.
         """
         self.commande._fma_sync_affaire_chantier()
         kit = self._article("-ASM")
         bom = self._bom(kit)
-        self.assertEqual(bom.type, "normal",
-                         "en phantom, il n'y aurait pas d'OF de quincaillerie")
+        self.assertEqual(
+            bom.type, "phantom",
+            "en normal, corriger le kit ne touche plus l'OF d'assemblage")
         self.assertEqual(self._quantite(bom, self.vis), 8.0, "2 + 3 × 2")
         self.assertFalse(kit.product_tmpl_id.is_storable)
         self.assertFalse(kit.product_tmpl_id.route_ids)
+
+    def test_11b_le_kit_assemblage_pilote_bien_l_of_d_assemblage(self):
+        """LE GARDE-FOU DIRECT, celui qui manquait.
+
+        Il ne mesure pas un type ni un effet : il mesure LE LIEN. Odoo ne le
+        connaît pas — il éclate le phantom à la création de l'OF, qui ne
+        garde aucune trace du kit —, c'est ``_fma_of_du_kit`` qui le
+        reconstitue en remontant aux nomenclatures qui citent le kit.
+
+        Toute modification qui casse ce lien casse le report des corrections
+        de quincaillerie sur l'atelier, et ce test tombe.
+        """
+        self._generer()
+        bom = self._bom(self._article("-ASM"))
+        assemblage = self._of("assemblage")
+        self.assertTrue(assemblage)
+        self.assertIn(
+            assemblage, bom._fma_of_du_kit(),
+            "le KIT Assemblage doit piloter l'OF qui l'éclate")
+
+    def test_11c_un_kit_reste_en_normal_en_base_casse_le_report(self):
+        """LA PANNE DU 21/12 REPRODUITE, ET SA RUSTINE VERIFIEE.
+
+        Livrer le code corrigé ne suffisait pas : les kits créés le 21/12
+        ont gardé ``type = 'normal'`` EN BASE, et dans cet état
+        ``_fma_of_du_kit`` ne remonte plus à l'OF qui éclate le kit. C'est
+        ce que la migration 19.0.1.122.0 répare par un UPDATE.
+
+        La première moitié du test prouve la panne — sans elle, on ne
+        saurait pas que la rustine sert à quelque chose ; la seconde prouve
+        que remettre le type suffit à rétablir le lien.
+        """
+        self._generer()
+        bom = self._bom(self._article("-ASM"))
+        assemblage = self._of("assemblage")
+        self.env.cr.execute(
+            "UPDATE mrp_bom SET type = 'normal' WHERE id = %s", (bom.id,))
+        self.env.invalidate_all()
+        self.assertNotIn(
+            assemblage, bom._fma_of_du_kit(),
+            "en « normal », le lien kit -> OF est bien perdu : c'est la "
+            "panne que la migration répare")
+        self.env.cr.execute(
+            "UPDATE mrp_bom SET type = 'phantom' WHERE id = %s", (bom.id,))
+        self.env.invalidate_all()
+        self.assertIn(
+            assemblage, bom._fma_of_du_kit(),
+            "remettre le type rétablit le report sur l'OF d'assemblage")
 
     def test_12_l_affaire_porte_les_deux_kits_et_le_remplissage(self):
         self.commande._fma_sync_affaire_chantier()
@@ -452,38 +502,11 @@ class TestAffaireChantierKits(TransactionCase):
         """Les deux OF de l'affaire, par le chemin du lot."""
         return self.lot._chantier_generer_les_deux_of()
 
-    def test_50_trois_ordres_et_pas_un_de_plus(self):
-        """Un débit, une quincaillerie, un assemblage (21/12/2026).
-
-        Le troisième est venu avec le passage du KIT Assemblage en
-        nomenclature normale : la quincaillerie n'est plus éclatée dans l'OF
-        d'affaire, elle a son ordre, donc son transfert, donc son bon pour
-        le magasin.
-        """
+    def test_50_deux_ordres_et_pas_un_de_plus(self):
         ordres = self._generer()
-        self.assertEqual(len(ordres), 3,
-                         "un débit, une quincaillerie, un assemblage")
+        self.assertEqual(len(ordres), 2, "un débit, un assemblage")
         types = sorted(ordres.mapped("lot_production_type"))
-        self.assertEqual(types, ["assemblage", "debit", "quincaillerie"])
-
-    def test_50b_l_of_d_affaire_n_a_plus_de_quincaillerie(self):
-        """Elle est passée à l'OF de quincaillerie, et la somme est la même.
-
-        C'est la garde du déplacement : si l'OF d'affaire gardait les vis ET
-        que l'OF de quincaillerie les portait, le lot en demanderait deux
-        fois.
-        """
-        self._generer()
-        affaire = self._of("assemblage")
-        quincaillerie = self._of("quincaillerie")
-        self.assertFalse(
-            self._consomme(affaire, self.vis),
-            "l'OF d'affaire ne porte plus la quincaillerie pièce par pièce")
-        self.assertEqual(self._consomme(quincaillerie, self.vis), 8.0,
-                         "2 + 3 × 2, la même quantité qu'avant")
-        self.assertEqual(
-            self._consomme(affaire, self._article("-ASM")), 1.0,
-            "il consomme le KIT Assemblage en une seule ligne")
+        self.assertEqual(types, ["assemblage", "debit"])
 
     def test_51_chaque_ordre_porte_sa_nomenclature(self):
         """C'EST CE QUI FAIT SUIVRE L'OF quand on corrige un KIT.
@@ -493,14 +516,7 @@ class TestAffaireChantierKits(TransactionCase):
         """
         ordres = self._generer()
         debit = ordres.filtered(lambda p: p.lot_production_type == "debit")
-        # Depuis le 21/12 il y a un troisieme ordre, celui de la
-        # quincaillerie : on nomme l'assemblage, on ne le deduit plus par
-        # soustraction.
-        assemblage = ordres.filtered(
-            lambda p: p.lot_production_type == "assemblage")
-        quincaillerie = ordres.filtered(
-            lambda p: p.lot_production_type == "quincaillerie")
-        self.assertEqual(quincaillerie.bom_id, self._bom(self._article("-ASM")))
+        assemblage = ordres - debit
         self.assertEqual(debit.bom_id, self._bom(self._article("-DEB")))
         self.assertEqual(assemblage.bom_id, self._bom(self._article()))
         self.assertEqual(debit.product_id, self._article("-DEB"))
@@ -528,7 +544,7 @@ class TestAffaireChantierKits(TransactionCase):
         self.assertEqual(premiers, seconds)
         vivants = self.lot.production_ids.filtered(
             lambda p: p.state != "cancel")
-        self.assertEqual(len(vivants), 3)
+        self.assertEqual(len(vivants), 2)
 
     def test_55_un_of_preexistant_est_adopte(self):
         """Les affaires de la pré-prod ont un OF d'assemblage né du MTO.
@@ -611,33 +627,32 @@ class TestAffaireChantierKits(TransactionCase):
             "aucun composant ne doit rester en brouillon")
 
     def test_62_retirer_une_vis_du_kit_assemblage_recale_l_of(self):
-        """Corriger le KIT corrige l'OF — celui de QUINCAILLERIE désormais.
+        """LE CAS QU'ODOO NE VOIT PAS.
 
-        Le kit était un phantom : Odoo l'éclatait à la création de l'OF
-        d'affaire, qui ne gardait aucun lien vers lui, et le natif ne
-        marquait rien. Devenu une nomenclature normale, il est porté par son
-        propre OF — c'est donc celui-là que la correction doit suivre.
+        Le KIT Assemblage est un phantom : Odoo l'éclate à la création de
+        l'OF, qui ne garde donc aucun lien vers lui. Le natif ne marque
+        rien, et l'OF continuerait avec les anciens composants.
         """
         self._generer()
-        quincaillerie = self._of("quincaillerie")
-        self.assertEqual(self._consomme(quincaillerie, self.vis), 8.0)
+        assemblage = self._of("assemblage")
+        self.assertEqual(self._consomme(assemblage, self.vis), 8.0)
 
         bom = self._bom(self._article("-ASM"))
         bom.bom_line_ids.filtered(
             lambda l: l.product_id == self.vis).product_qty = 7.0
 
-        self.assertEqual(self._consomme(quincaillerie, self.vis), 7.0)
+        self.assertEqual(self._consomme(assemblage, self.vis), 7.0)
 
     def test_63_un_article_ajoute_au_kit_assemblage_entre_dans_l_of(self):
         self._generer()
-        quincaillerie = self._of("quincaillerie")
+        assemblage = self._of("assemblage")
         joint = self.env["product.product"].create({
             "name": "Joint TEST", "default_code": "TEST-JOINT",
             "is_storable": True})
         bom = self._bom(self._article("-ASM"))
         bom.write({"bom_line_ids": [
             (0, 0, {"product_id": joint.id, "product_qty": 4.0})]})
-        self.assertEqual(self._consomme(quincaillerie, joint), 4.0)
+        self.assertEqual(self._consomme(assemblage, joint), 4.0)
 
     def test_64_un_of_demarre_n_est_jamais_recale(self):
         """Des pièces sont peut-être déjà coupées : on signale, on ne touche
@@ -657,6 +672,36 @@ class TestAffaireChantierKits(TransactionCase):
                          "un OF démarré ne bouge pas")
         self.assertGreater(len(debit.message_ids), avant,
                            "mais une note doit le dire")
+
+    def test_64b_l_of_demarre_parle_meme_messages_coupes(self):
+        """L'EXCEPTION A LA COUPURE DES MESSAGES, et son garde-fou.
+
+        La coupure de 1.121.0 vise le bruit. Celle-ci n'en est pas : c'est
+        le seul endroit où l'on apprend qu'un OF lancé porte désormais une
+        nomenclature périmée, et quelqu'un doit trancher. La taire revient à
+        livrer la pièce fausse en silence — donc elle passe par
+        ``message_post``, interrupteur ou pas, et ce test l'exige.
+        """
+        self.env["ir.config_parameter"].sudo().set_param(
+            "fma_lot_fabrication.messages_automatiques", "0")
+        self.addCleanup(
+            self.env["ir.config_parameter"].sudo().set_param,
+            "fma_lot_fabrication.messages_automatiques", "1")
+        self._generer()
+        debit = self._of("debit")
+        debit.move_raw_ids.filtered(
+            lambda m: m.product_id == self.profile).picked = True
+        avant = len(debit.message_ids)
+
+        bom = self._bom(self._article("-DEB"))
+        bom.bom_line_ids.filtered(
+            lambda l: l.product_id == self.profile).product_qty = 9.0
+
+        self.assertEqual(self._consomme(debit, self.profile), 3.0,
+                         "un OF démarré ne bouge toujours pas")
+        self.assertGreater(
+            len(debit.message_ids), avant,
+            "l'avertissement doit passer malgré les messages coupés")
 
     def test_65_une_nomenclature_diffus_ne_recale_rien(self):
         """Ce code ne doit jamais toucher au Diffus."""
