@@ -46,6 +46,7 @@
                 <button name="action_fma_recalculer_affaire" type="object"
                         string="Recalculer l'affaire"
                         invisible="fma_ligne_production != 'chantier'"
+                        confirm="Les kits de l'affaire vont être réécrits d'après LOGIKAL. Une correction faite à la main dans le KIT Assemblage ou dans les temps sera remplacée. Continuer ?"
                         help="Réécrit le produit de l'affaire, le KIT Débit et le KIT Assemblage d'après les nomenclatures des menuiseries et le besoin matière du lot. Les ordres non démarrés suivent."/>
             </xpath>
 

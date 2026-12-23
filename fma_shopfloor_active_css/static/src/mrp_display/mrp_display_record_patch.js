@@ -71,4 +71,22 @@ patch(MrpDisplayRecord.prototype, {
 
         return cestMoi ? `${classes} o_fma_mine` : classes;
     },
+
+    /**
+     * Pas de « Fermer la production » sur la carte d'un ordre de fabrication.
+     *
+     * Odoo l'affiche des que le type d'operation est en cloture automatique,
+     * meme si des operations restent a faire : un clic par erreur a cloture un
+     * ordre non termine. La cloture se fait depuis le module Fabrication.
+     *
+     * Deux boutons restent : « Controle qualite », qui prend cette place quand
+     * un controle est en attente et ne cloture rien, et celui de la carte d'une
+     * operation, seul moyen de la terminer.
+     */
+    get displayDoneButton() {
+        if (this.resModel === "mrp.production" && !this.record.quality_check_todo) {
+            return false;
+        }
+        return super.displayDoneButton;
+    },
 });

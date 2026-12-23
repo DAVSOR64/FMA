@@ -162,14 +162,13 @@
                             <field name="date_planned_start"/>
                             <field name="date_fin_fab"/>
                             <field name="logikal_ref"/>
-                            <!-- LA COMPLEXITE QUE LOGIKAL N'A PAS DONNEE
-                                 (21/12/2026) : visible en tete seulement
-                                 quand une ligne n'en porte aucune, ou quand
-                                 quelqu'un a deja saisi la sienne. Deux fois
-                                 le meme champ, pour l'avoir en orange tant
-                                 qu'il est vide : « decoration-warning » n'est
-                                 lu que dans une liste, jamais dans un
-                                 formulaire. -->
+                            <!-- LA COMPLEXITE DU LOT (21/12 puis 23/12/2026) :
+                                 toujours visible en tete, pour la renseigner
+                                 OU la corriger. Deux fois le meme champ, pour
+                                 l'avoir en orange tant qu'une ligne n'a pas
+                                 de complexite LOGIKAL et que rien n'est
+                                 saisi : « decoration-warning » n'est lu que
+                                 dans une liste, jamais dans un formulaire. -->
                             <field name="fma_complexite_saisie_id"
                                    options="{'no_create': True, 'no_open': True}"
                                    class="text-warning"
@@ -177,7 +176,7 @@
                                    readonly="state in ('done', 'cancel')"/>
                             <field name="fma_complexite_saisie_id"
                                    options="{'no_create': True, 'no_open': True}"
-                                   invisible="not fma_complexite_saisie_id"
+                                   invisible="fma_nb_lignes_sans_complexite != 0 and not fma_complexite_saisie_id"
                                    readonly="state in ('done', 'cancel')"/>
                         </group>
                         <group>
@@ -270,6 +269,7 @@
                                     <field name="fma_complexite_saisie_id"
                                            options="{'no_create': True, 'no_open': True}"
                                            readonly="state in ('done', 'cancel')"/>
+                                    <field name="fma_complexite_logikal_id"/>
                                     <field name="fma_nb_lignes_sans_complexite"
                                            invisible="fma_nb_lignes_sans_complexite == 0"/>
                                     <field name="fma_cycle_niveau_id"/>
@@ -278,6 +278,16 @@
                                 </group>
                                 <group>
                                     <field name="fma_delai_appro_semaines"/>
+                                    <!-- Meme action que « Planifier par le
+                                         cycle » en tete : on corrige la
+                                         complexite ici, on replanifie ici. -->
+                                    <button name="action_fma_cycle_planifier"
+                                            type="object"
+                                            string="Replanifier avec ce cycle"
+                                            class="btn-primary"
+                                            colspan="2"
+                                            invisible="state not in ('confirmed', 'progress') or not fma_cycle_id"
+                                            confirm="Les dates de TOUS les lots de l'affaire vont être recalculées depuis la matrice des cycles, puis écrites sur les ordres de fabrication. Continuer ?"/>
                                 </group>
                             </group>
                             <p class="text-muted">
