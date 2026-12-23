@@ -827,7 +827,10 @@ class FmaLotFabrication(models.Model):
 
         # Partir de nomenclatures a jour : le besoin matiere a pu bouger
         # depuis le dernier import.
-        commande._fma_sync_affaire_chantier()
+        # Les corrections faites a la main dans un kit sont GARDEES : la
+        # generation se relance souvent, et effacait le KIT Assemblage et les
+        # temps corriges (cf. _fma_sync_affaire_chantier, 23/12/2026).
+        commande._fma_sync_affaire_chantier(garder_saisies=True)
         articles = commande._fma_articles_de_l_affaire()
         if not articles["affaire"] or not articles["debit"]:
             raise UserError(_(

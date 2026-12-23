@@ -121,16 +121,27 @@ class SaleOrder(models.Model):
         self.ensure_one()
         return self.fma_ligne_production == "chantier"
 
-    def _fma_sync_affaire_chantier(self):
+    def _fma_sync_affaire_chantier(self, garder_saisies=False):
         """Ecrit (ou reecrit) l'affaire : trois articles, trois nomenclatures.
 
-        APPELEE A CHAQUE IMPORT, et par le bouton « Recalculer l'affaire ».
-        Elle est donc idempotente : les nomenclatures sont reecrites en
-        place, lignes et operations remplacees, jamais cumulees.
+        APPELEE A CHAQUE IMPORT, par le bouton « Recalculer l'affaire », et
+        par « Generer les OF » / « Restructurer par lot ». Elle est
+        idempotente : les nomenclatures sont reecrites en place, lignes et
+        operations remplacees, jamais cumulees.
 
-        LOGIKAL FAIT FOI. Une correction faite a la main dans un kit est
-        remplacee au prochain import — et l'ordre suit, tant qu'il n'a pas
-        demarre. C'est la regle du module, et elle est assumee.
+        UNE CORRECTION A LA MAIN SURVIT A « GENERER LES OF » (23/12/2026).
+        ``garder_saisies=True`` — c'est ce que passe la generation des OF —
+        laisse intacte une nomenclature de kit marquee ``fma_modifie_main`` :
+        ni ses lignes ni ses operations ne sont reecrites. Seules les lignes
+        du KIT Debit le sont, depuis le besoin matiere, qui porte deja la
+        saisie (cf. _fma_reprendre_du_kit_debit). Avant, la generation
+        reecrivait tout depuis les nomenclatures archivees des menuiseries :
+        le KIT Assemblage et les temps corriges disparaissaient, et l'OF
+        naissait sans eux.
+
+        LOGIKAL FAIT FOI A L'IMPORT ET AU BOUTON. Sans ``garder_saisies``, la
+        correction est remplacee — et une note le dit, avec l'auteur et la
+        date de la saisie perdue. L'ordre suit, tant qu'il n'a pas demarre.
         """
         for order in self:
             if not order._fma_est_chantier():
@@ -159,7 +170,7 @@ class SaleOrder(models.Model):
             boms = self.env["mrp.bom"]
             boms |= ordre._fma_ecrire_bom(
                 debit, besoins["debit"], besoins["operations_debit"],
-                type_bom="normal")
+                type_bom="normal", garder_saisies=garder_saisies)
             # PHANTOM, ET IL LE RESTE (22/12/2026). Il est passe « normal »
             # le 21/12, pour etre fabrique par un OF de quincaillerie : le
             # metier n'en veut aucun. Une nomenclature normale EST un ordre
@@ -168,10 +179,11 @@ class SaleOrder(models.Model):
             # que le magasin attendait se fait sur le TRANSFERT, pas sur un
             # ordre (cf. _fma_ranger_sorties_par_lot, code « QUI »).
             boms |= ordre._fma_ecrire_bom(
-                assemblage, besoins["assemblage"], [], type_bom="phantom")
+                assemblage, besoins["assemblage"], [], type_bom="phantom",
+                garder_saisies=garder_saisies)
             boms |= ordre._fma_ecrire_bom(
                 affaire, besoins["affaire"], besoins["operations_affaire"],
-                type_bom="normal")
+                type_bom="normal", garder_saisies=garder_saisies)
             order._fma_ligne_de_devis(affaire)
             if boms:
                 boms._fma_recaler_les_of()
@@ -570,7 +582,7 @@ class SaleOrder(models.Model):
     # Les nomenclatures
     # ------------------------------------------------------------------
     def _fma_ecrire_bom(self, article, composants, operations,
-                        type_bom="normal"):
+                        type_bom="normal", garder_saisies=False):
         """Reecrit en place la nomenclature d'un article de l'affaire.
 
         EN QUANTITE 1 : l'affaire se fabrique une fois, et tout ce qu'elle
@@ -580,6 +592,11 @@ class SaleOrder(models.Model):
         nomenclature posee « normal » par un import precedent doit BASCULER
         en phantom, et non cohabiter avec elle — deux nomenclatures sur le
         meme article, et _bom_find rend la premiere venue.
+
+        UNE NOMENCLATURE CORRIGEE A LA MAIN (``fma_modifie_main``) n'est pas
+        reecrite sous ``garder_saisies`` : on rend la nomenclature telle
+        quelle. Le KIT Debit fait exception pour ses LIGNES, qui suivent le
+        besoin matiere — lequel a deja repris la saisie.
         """
         self.ensure_one()
         if not article:
@@ -600,6 +617,12 @@ class SaleOrder(models.Model):
         Bom = self.env["mrp.bom"].sudo()
         bom = Bom.search(
             [("product_tmpl_id", "=", article.product_tmpl_id.id)], limit=1)
+        if bom and bom.fma_modifie_main:
+            if garder_saisies:
+                if article.product_tmpl_id.fma_kit_affaire == "debit":
+                    self._fma_ecrire_lignes_bom(bom, composants)
+                return bom
+            self._fma_dire_saisie_remplacee(bom)
         vals = {
             "product_tmpl_id": article.product_tmpl_id.id,
             "product_id": article.id,
@@ -609,11 +632,37 @@ class SaleOrder(models.Model):
             "code": self.name or "",
             "bom_line_ids": [(5, 0, 0)] + lignes,
             "operation_ids": [(5, 0, 0)] + gammes,
+            # La reecriture remet le compteur a zero : ce qui est ecrit ici
+            # vient de LOGIKAL, plus de personne.
+            "fma_modifie_main": False,
+            "fma_modifie_main_le": False,
+            "fma_modifie_main_par": False,
         }
         if bom:
             bom.write(vals)
             return bom
         return Bom.create(vals)
+
+    def _fma_dire_saisie_remplacee(self, bom):
+        """Une correction a la main va etre remplacee : on le DIT.
+
+        MESSAGE_POST, pas _fma_note : comme pour l'OF demarre non recale,
+        c'est une information qu'on ne doit pas taire. Quelqu'un a corrige ce
+        kit, et sa correction disparait.
+        """
+        self.ensure_one()
+        quand = bom.fma_modifie_main_le and fields.Datetime.to_string(
+            fields.Datetime.context_timestamp(self, bom.fma_modifie_main_le)
+        )[:16] or "?"
+        message = _(
+            "La nomenclature « %(kit)s » avait été corrigée à la main "
+            "(%(quand)s, %(qui)s). Elle est remplacée par le calcul de "
+            "l'affaire (import LOGIKAL ou « Recalculer l'affaire ») : "
+            "refaites la correction si elle vaut toujours.",
+            kit=bom.product_tmpl_id.display_name, quand=quand,
+            qui=bom.fma_modifie_main_par.name or "?")
+        self.message_post(body=message)
+        bom.message_post(body=message)
 
     def _fma_ecrire_lignes_bom(self, bom, composants):
         """Remplace les LIGNES d'une nomenclature, et rien d'autre.
@@ -878,17 +927,20 @@ class MrpBomLine(models.Model):
     def create(self, vals_list):
         lignes = super().create(vals_list)
         lignes._fma_repercuter_sur_le_besoin_matiere()
+        lignes.bom_id._fma_apres_saisie()
         return lignes
 
     def write(self, vals):
         resultat = super().write(vals)
         if {"product_qty", "product_id", "product_uom_id"} & set(vals):
             self._fma_repercuter_sur_le_besoin_matiere()
+            self.bom_id._fma_apres_saisie()
         return resultat
 
     def unlink(self):
         # AVANT la suppression : apres, la ligne n'a plus de nomenclature a
         # qui remonter.
+        boms = self.bom_id
         lots = {}
         for ligne in self:
             lot = ligne._fma_lot_du_kit_debit()
@@ -900,11 +952,98 @@ class MrpBomLine(models.Model):
                 if lot.state not in ("done", "cancel") and bom.exists():
                     lot.with_context(
                         **{CTX_SYNC: True})._fma_reprendre_du_kit_debit(bom)
+        boms.exists()._fma_apres_saisie()
         return resultat
 
 
 class MrpBom(models.Model):
     _inherit = "mrp.bom"
+
+    # ------------------------------------------------------------------
+    # La saisie a la main d'un kit (23/12/2026)
+    # ------------------------------------------------------------------
+    # Le marqueur qui fait qu'une correction survit a « Generer les OF »
+    # (cf. sale.order._fma_sync_affaire_chantier, garder_saisies). Pose a
+    # chaque modification d'un kit hors synchronisation, remis a faux quand
+    # l'import ou « Recalculer l'affaire » reecrit le kit.
+    fma_modifie_main = fields.Boolean(
+        string="Corrigé à la main", copy=False, readonly=True,
+        help="Ce kit d'affaire Chantier a été corrigé à la main. La "
+        "correction est gardée par « Générer les OF » ; un réimport ou "
+        "« Recalculer l'affaire » la remplace, avec une note.")
+    fma_modifie_main_le = fields.Datetime(
+        string="Corrigé le", copy=False, readonly=True)
+    fma_modifie_main_par = fields.Many2one(
+        "res.users", string="Corrigé par", copy=False, readonly=True)
+
+    #: Ce qui, dans une ecriture de nomenclature, change ce que l'OF consomme
+    #: ou le temps qu'il prevoit. « operation_ids » n'est PAS dans la liste
+    #: native d'Odoo 19 (mrp.bom.write) : supprimer une operation depuis la
+    #: nomenclature ne recalait rien.
+    CHAMPS_RECALAGE = {"bom_line_ids", "operation_ids", "product_qty", "type"}
+
+    def write(self, vals):
+        """Enregistre D'ABORD, recale ENSUITE, une seule fois.
+
+        La reecriture passe sous ``fma_sync_affaire_bulk`` : le recalage que
+        le natif declencherait en cours de route (ligne par ligne, ou AVANT
+        l'ecriture pour une operation) est suspendu, et on le fait apres,
+        quand la nomenclature porte enfin les nouvelles valeurs.
+        """
+        if (self.env.context.get("fma_sync_affaire_bulk")
+                or not (self.CHAMPS_RECALAGE & set(vals))):
+            return super().write(vals)
+        kits = self.filtered(lambda b: b.product_tmpl_id.fma_kit_affaire)
+        if not kits:
+            return super().write(vals)
+        resultat = super(MrpBom, self.with_context(
+            fma_sync_affaire_bulk=True)).write(vals)
+        kits._fma_apres_saisie()
+        return resultat
+
+    def _fma_apres_saisie(self):
+        """Apres une modification d'un kit : marquer, puis recaler l'OF.
+
+        MARQUER, hors synchronisation seulement : ce que la synchro ecrit
+        vient de LOGIKAL, pas d'une main. RECALER, hors ecriture en bloc :
+        l'appelant de l'ecriture en bloc recale lui-meme, une fois, a la fin.
+        """
+        kits = self.filtered(lambda b: b.product_tmpl_id.fma_kit_affaire)
+        if not kits:
+            return self.env["mrp.production"]
+        if not self.env.context.get(CTX_SYNC):
+            kits._fma_marquer_saisie()
+        if self.env.context.get("fma_sync_affaire_bulk"):
+            return self.env["mrp.production"]
+        touches = kits._fma_recaler_les_of()
+        if touches and not self.env.context.get(CTX_SYNC):
+            kits._fma_prevenir(_(
+                "Nomenclature enregistrée. OF recalé(s) : %s.",
+                ", ".join(touches.mapped("name"))), "success")
+        return touches
+
+    def _fma_marquer_saisie(self):
+        self.sudo().with_context(**{CTX_SYNC: True}).write({
+            "fma_modifie_main": True,
+            "fma_modifie_main_le": fields.Datetime.now(),
+            "fma_modifie_main_par": self.env.uid,
+        })
+
+    def _fma_prevenir(self, message, genre="warning"):
+        """Une notification a l'ecran de celui qui vient d'enregistrer.
+
+        Les notes de fil sont coupees depuis la 1.121.0 : sans ceci, rien ne
+        dit a l'utilisateur que son OF a suivi — ou pas.
+        """
+        try:
+            self.env.user._bus_send("simple_notification", {
+                "type": genre,
+                "title": _("Nomenclature de l'affaire"),
+                "message": message,
+                "sticky": genre != "success",
+            })
+        except Exception:  # noqa: BLE001 — une notification ne bloque rien
+            _logger.info("Notification non envoyee : %s", message)
 
     # ------------------------------------------------------------------
     # FMA-3 : corriger un KIT, c'est corriger son OF
@@ -948,9 +1087,46 @@ class MrpBom(models.Model):
             for ordre in figes:
                 bom._fma_dire_of_fige(ordre)
             for ordre in ordres - figes:
-                if bom._fma_recaler_un_of(ordre):
-                    touches |= ordre
+                # UN RECALAGE QUI ECHOUE N'ANNULE PLUS L'ENREGISTREMENT
+                # (23/12/2026). Recaler un OF reecrit ses composants et lance
+                # l'approvisionnement de ceux qui s'ajoutent : une longue
+                # cascade, qui traverse le code achat. Une erreur au bout de
+                # cette cascade remontait jusqu'au bouton « Enregistrer » et
+                # annulait TOUTE la transaction — la correction de la
+                # nomenclature comprise : on rouvrait le kit, et rien n'avait
+                # ete garde. La nomenclature est desormais enregistree quoi
+                # qu'il arrive ; l'OF reste « nomenclature modifiee », et
+                # l'erreur est ecrite dans les deux fils.
+                try:
+                    with self.env.cr.savepoint():
+                        if bom._fma_recaler_un_of(ordre):
+                            touches |= ordre
+                except Exception as erreur:  # noqa: BLE001
+                    _logger.exception(
+                        "Recalage de %s sur %s impossible", ordre.name,
+                        bom.product_tmpl_id.display_name)
+                    bom._fma_dire_recalage_impossible(ordre, erreur)
         return touches
+
+    def _fma_dire_recalage_impossible(self, ordre, erreur):
+        """L'OF n'a pas suivi : on garde la trace, et on le dit."""
+        self.ensure_one()
+        texte = str(getattr(erreur, "args", [erreur])[0]
+                    if getattr(erreur, "args", None) else erreur)[:500]
+        message = _(
+            "Nomenclature « %(kit)s » enregistrée, mais l'OF %(of)s n'a PAS "
+            "pu être recalé : %(erreur)s. Ouvrez l'OF et cliquez « Mettre à "
+            "jour la nomenclature », ou transmettez ce message.",
+            kit=self.product_tmpl_id.display_name, of=ordre.name,
+            erreur=texte)
+        try:
+            ordre.sudo().is_outdated_bom = True
+            ordre.message_post(body=message)
+            self.message_post(body=message)
+        except Exception:  # noqa: BLE001
+            _logger.exception("Trace du recalage impossible de %s",
+                              ordre.name)
+        self._fma_prevenir(message, "danger")
 
     def _fma_of_du_kit(self):
         """Les OF en brouillon ou confirmes que cette nomenclature pilote.
@@ -981,6 +1157,7 @@ class MrpBom(models.Model):
         """Recale un OF sur sa nomenclature et dit ce qui a change."""
         self.ensure_one()
         avant = ordre._fma_photo_des_composants()
+        avant_ops = ordre._fma_photo_des_operations()
         ordre.action_update_bom()
         # LES COMPOSANTS AJOUTES NAISSENT EN BROUILLON. Tant qu'ils y
         # restent, leur route MTO ne part pas : la barre ajoutee ne serait
@@ -989,7 +1166,10 @@ class MrpBom(models.Model):
         if neufs:
             neufs._action_confirm()
         apres = ordre._fma_photo_des_composants()
-        changements = _fma_comparer(avant, apres)
+        # LES TEMPS AUSSI. Un temps change ne touche aucun composant : sans
+        # cette seconde photo, le recalage etait juge « sans effet ».
+        changements = _fma_comparer(avant, apres) + _fma_comparer_operations(
+            avant_ops, ordre._fma_photo_des_operations())
         if not changements:
             return False
         corps = _("Nomenclature « %(kit)s » modifiée, OF recalé :",
@@ -1044,6 +1224,18 @@ class MrpProduction(models.Model):
             return True
         return bool(self.move_raw_ids.filtered("picked"))
 
+    def _fma_photo_des_operations(self):
+        """``{« poste / operation »: minutes prevues}`` des ordres de travail."""
+        self.ensure_one()
+        photo = {}
+        for wo in self.workorder_ids:
+            if wo.state == "cancel":
+                continue
+            cle = "%s / %s" % (wo.workcenter_id.display_name or "",
+                               wo.name or "")
+            photo[cle] = photo.get(cle, 0.0) + (wo.duration_expected or 0.0)
+        return photo
+
     def _fma_photo_des_composants(self):
         """``{article: quantite}`` des composants vivants de l'OF."""
         self.ensure_one()
@@ -1056,6 +1248,17 @@ class MrpProduction(models.Model):
         return photo
 
 
+def _fma_comparer_operations(avant, apres):
+    """Les lignes « poste / operation : avant -> apres min », pour le fil."""
+    lignes = []
+    for cle in sorted(set(avant) | set(apres)):
+        a, b = avant.get(cle, 0.0), apres.get(cle, 0.0)
+        if abs(a - b) < 1e-6:
+            continue
+        lignes.append("- %s : %.0f → %.0f min" % (cle, a, b))
+    return lignes
+
+
 def _fma_comparer(avant, apres):
     """Les lignes « article : avant -> apres », pour le fil."""
     lignes = []
@@ -1066,3 +1269,49 @@ def _fma_comparer(avant, apres):
             continue
         lignes.append("- %s : %s → %s" % (article.display_name, a, b))
     return lignes
+
+
+class MrpRoutingWorkcenter(models.Model):
+    """Un temps modifie dans un kit recale l'OF AVEC LA NOUVELLE VALEUR.
+
+    Odoo 19 appelle ``_set_outdated_bom_in_productions()`` dans
+    ``mrp.routing.workcenter.write()`` AVANT d'ecrire : le recalage partait
+    donc avec l'ancien temps, et l'OF ne bougeait jamais. On ecrit sous
+    ``fma_sync_affaire_bulk`` (le recalage premature est suspendu), puis on
+    recale apres.
+    """
+    _inherit = "mrp.routing.workcenter"
+
+    def _fma_kits(self):
+        return self.bom_id.filtered(
+            lambda b: b.product_tmpl_id.fma_kit_affaire)
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        if self.env.context.get("fma_sync_affaire_bulk"):
+            return super().create(vals_list)
+        operations = super(MrpRoutingWorkcenter, self.with_context(
+            fma_sync_affaire_bulk=True)).create(vals_list)
+        operations = operations.with_env(self.env)
+        operations._fma_kits()._fma_apres_saisie()
+        return operations
+
+    def write(self, vals):
+        if self.env.context.get("fma_sync_affaire_bulk"):
+            return super().write(vals)
+        kits = self._fma_kits()
+        if not kits:
+            return super().write(vals)
+        resultat = super(MrpRoutingWorkcenter, self.with_context(
+            fma_sync_affaire_bulk=True)).write(vals)
+        (kits | self._fma_kits())._fma_apres_saisie()
+        return resultat
+
+    def unlink(self):
+        if self.env.context.get("fma_sync_affaire_bulk"):
+            return super().unlink()
+        kits = self._fma_kits()
+        resultat = super(MrpRoutingWorkcenter, self.with_context(
+            fma_sync_affaire_bulk=True)).unlink()
+        kits.exists()._fma_apres_saisie()
+        return resultat

@@ -381,7 +381,12 @@
     # ne pouvait jamais faire baisser le niveau). Toujours visible en tete,
     # complexite LOGIKAL affichee a cote, bouton « Replanifier avec ce
     # cycle » dans l'onglet Planning du cycle. Les OF ne sont pas modifies.
-    "version": "19.0.1.122.1",
+    # 1.122.2 : Chantier, une correction a la main d'un kit TIENT. La
+    # nomenclature est enregistree meme si le recalage de l'OF echoue (il
+    # annulait tout l'enregistrement) ; « Generer les OF » ne reecrit plus un
+    # kit corrige (marqueur fma_modifie_main sur mrp.bom) ; un temps modifie
+    # recale l'OF apres l'ecriture, et non avant comme le fait Odoo 19.
+    "version": "19.0.1.122.2",
     "category": "Manufacturing",
     "summary": "Mise en lot des menuiseries : commerce (devis) -> production (OF debit + OF assemblage)",
     "description": """
@@ -454,6 +459,7 @@ Voir README.md pour le detail du parametrage.
         "data/fma_atelier_ligne_data.xml",
         "views/fma_lot_fabrication_views.xml",
         "views/sale_order_views.xml",
+        "views/mrp_bom_views.xml",
         "views/product_template_views.xml",
         "views/mrp_production_views.xml",
         "views/stock_picking_lot_views.xml",

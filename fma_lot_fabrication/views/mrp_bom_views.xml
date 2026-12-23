@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+
+    <!-- UN KIT CORRIGE A LA MAIN LE DIT (23/12/2026). La correction est
+         gardee par « Generer les OF », et remplacee au reimport ou par
+         « Recalculer l'affaire » : celui qui ouvre le kit doit le savoir. -->
+    <record id="view_mrp_bom_form_kit_affaire" model="ir.ui.view">
+        <field name="name">mrp.bom.form.kit.affaire.saisie</field>
+        <field name="model">mrp.bom</field>
+        <field name="inherit_id" ref="mrp.mrp_bom_form_view"/>
+        <field name="arch" type="xml">
+            <xpath expr="//sheet" position="before">
+                <field name="fma_modifie_main" invisible="1"/>
+                <div class="alert alert-warning" role="alert"
+                     invisible="not fma_modifie_main">
+                    <b>Kit corrigé à la main</b>
+                    le <field name="fma_modifie_main_le" readonly="1"
+                              class="oe_inline"/>
+                    par <field name="fma_modifie_main_par" readonly="1"
+                               class="oe_inline"/>.
+                    La correction est gardée par « Générer les OF » ;
+                    un réimport LOGIKAL ou « Recalculer l'affaire » la
+                    remplace.
+                </div>
+            </xpath>
+        </field>
+    </record>
+
+</odoo>

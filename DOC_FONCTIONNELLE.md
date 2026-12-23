@@ -253,6 +253,8 @@ La variable LOGIKAL `UserInteger2` donne le site et la ligne : 0 = LRE Diffus, 1
 
   Les deux OF naissent de « **Générer les OF** », et non d'une route : à la confirmation, le lot n'existe pas encore, donc le besoin matière non plus, donc la nomenclature de l'affaire serait vide. **Chaque OF porte sa nomenclature** (`bom_id`) : corriger un KIT recale son OF, tant qu'il n'a pas démarré.
 
+  **Une correction à la main d'un kit tient** (23/12/2026). Lignes ou temps corrigés dans le KIT Assemblage, le KIT Débit ou `<commande>_AFF` : la nomenclature est enregistrée, puis l'OF non démarré est recalé, temps compris. Si le recalage échoue, la nomenclature reste enregistrée, l'OF passe « nomenclature modifiée » et l'erreur est écrite dans le fil de la nomenclature et de l'OF. Le kit est marqué « corrigé à la main » : « Générer les OF » et « Restructurer par lot » le gardent tel quel ; un réimport LOGIKAL ou « Recalculer l'affaire » le remplace, et une note le dit.
+
   **On n'expédie pas une affaire non assemblée.** Les menuiseries étant non stockées, leur bon de livraison est prêt dès la confirmation : c'est un garde-fou, et non un stock, qui retient le départ tant que l'OF d'assemblage n'est pas terminé. L'Inventaire peut passer outre par « Expédier quand même ».
 
   **Prix de revient** : en Chantier, les lignes de menuiseries ne portent aucun besoin — tout le coût passe par les OF de l'affaire, sinon la matière compterait deux fois.

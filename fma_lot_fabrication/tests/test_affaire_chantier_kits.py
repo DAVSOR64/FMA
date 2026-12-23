@@ -25,6 +25,9 @@ CE QUE CES TESTS GARDENT VRAIMENT, au-dela des additions :
   nomenclature qui fait naitre l'OF de debit doivent dire la meme chose, quel
   que soit le cote ou on ecrit.
 """
+from unittest.mock import patch
+
+from odoo.exceptions import UserError
 from odoo.tests import TransactionCase, tagged
 
 
@@ -722,3 +725,101 @@ class TestAffaireChantierKits(TransactionCase):
         self.assertLessEqual(
             len(debit.message_ids) - avant, 1,
             "au plus une note, pas une par ligne réécrite")
+
+    # ------------------------------------------------------------------
+    # Une correction a la main tient (23/12/2026)
+    # ------------------------------------------------------------------
+    def _corriger_vis(self, quantite):
+        """Comme le formulaire : une ecriture de la nomenclature."""
+        bom = self._bom(self._article("-ASM"))
+        ligne = bom.bom_line_ids.filtered(lambda l: l.product_id == self.vis)
+        bom.write({"bom_line_ids": [(1, ligne.id, {"product_qty": quantite})]})
+        return bom
+
+    def _corriger_montage(self, minutes):
+        bom = self._bom(self._article())
+        operation = bom.operation_ids.filtered(lambda o: o.name == "MONTAGE")
+        bom.write({"operation_ids": [
+            (1, operation.id, {"time_cycle_manual": minutes})]})
+        return bom
+
+    def test_70_le_kit_assemblage_corrige_survit_a_generer_les_of(self):
+        """LE SOUCI DU 17/12 ET DU 23/12 : la correction disparaissait."""
+        self.commande._fma_sync_affaire_chantier()
+        bom = self._corriger_vis(7.0)
+        self.assertTrue(bom.fma_modifie_main)
+        self._generer()
+        self.assertEqual(self._quantite(bom, self.vis), 7.0,
+                         "Générer les OF ne réécrit plus un kit corrigé")
+        self.assertEqual(self._consomme(self._of("assemblage"), self.vis), 7.0)
+
+    def test_71_un_temps_corrige_survit_a_generer_les_of(self):
+        self.commande._fma_sync_affaire_chantier()
+        bom = self._corriger_montage(60.0)
+        self._generer()
+        self.assertEqual(self._minutes(bom, "MONTAGE"), 60.0)
+        montage = self._of("assemblage").workorder_ids.filtered(
+            lambda w: w.name == "MONTAGE")
+        self.assertEqual(montage.operation_id.time_cycle_manual, 60.0)
+
+    def test_72_un_temps_corrige_apres_generation_recale_l_of(self):
+        """Odoo recalait AVANT d'écrire le temps : l'OF gardait l'ancien."""
+        self._generer()
+        assemblage = self._of("assemblage")
+        montage = assemblage.workorder_ids.filtered(
+            lambda w: w.name == "MONTAGE")
+        avant = montage.duration_expected
+        bom = self._bom(self._article())
+        bom.operation_ids.filtered(
+            lambda o: o.name == "MONTAGE").time_cycle_manual = 120.0
+        montage = assemblage.workorder_ids.filtered(
+            lambda w: w.name == "MONTAGE" and w.state != "cancel")
+        self.assertGreater(montage.duration_expected, avant,
+                           "l'ordre de travail prend le nouveau temps")
+
+    def test_73_une_operation_retiree_quitte_l_of(self):
+        self._generer()
+        assemblage = self._of("assemblage")
+        bom = self._bom(self._article())
+        operation = bom.operation_ids.filtered(lambda o: o.name == "MONTAGE")
+        bom.write({"operation_ids": [(2, operation.id)]})
+        self.assertFalse(assemblage.workorder_ids.filtered(
+            lambda w: w.name == "MONTAGE" and w.state != "cancel"))
+
+    def test_74_recalculer_l_affaire_remplace_et_le_dit(self):
+        self.commande._fma_sync_affaire_chantier()
+        bom = self._corriger_vis(7.0)
+        avant = len(self.commande.message_ids)
+        self.commande.action_fma_recalculer_affaire()
+        self.assertEqual(self._quantite(bom, self.vis), 8.0)
+        self.assertFalse(bom.fma_modifie_main)
+        self.assertGreater(len(self.commande.message_ids), avant)
+
+    def test_75_la_synchro_ne_marque_jamais(self):
+        self.commande._fma_sync_affaire_chantier()
+        self._generer()
+        for suffixe in ("", "-DEB", "-ASM"):
+            self.assertFalse(self._bom(self._article(suffixe)).fma_modifie_main)
+
+    def test_76_un_recalage_en_echec_n_annule_pas_l_enregistrement(self):
+        """La cause probable du « rien n'est gardé à la réouverture ».
+
+        Une erreur au bout de la cascade du recalage remontait jusqu'au
+        bouton Enregistrer et annulait la transaction entière.
+        """
+        self._generer()
+        assemblage = self._of("assemblage")
+        Production = type(self.env["mrp.production"])
+        with patch.object(Production, "action_update_bom",
+                          side_effect=UserError("panne simulée")):
+            bom = self._corriger_vis(6.0)
+        self.assertEqual(self._quantite(bom, self.vis), 6.0,
+                         "la nomenclature est enregistrée malgré l'échec")
+        self.assertTrue(assemblage.is_outdated_bom)
+        self.assertIn("panne simulée",
+                      " ".join(bom.message_ids.mapped("body")))
+
+    def test_77_une_nomenclature_diffus_n_est_jamais_marquee(self):
+        bom_menuiserie = self.commande._fma_bom_de(self.menuiseries[0])
+        bom_menuiserie.bom_line_ids[0].product_qty = 7.0
+        self.assertFalse(bom_menuiserie.fma_modifie_main)
