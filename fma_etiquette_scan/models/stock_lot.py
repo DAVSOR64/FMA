@@ -637,6 +637,20 @@ class StockLot(models.Model):
             return ""
         return "data:image/png;base64,%s" % base64.b64encode(png).decode()
 
+    def _fma_code_imprime(self, ordre):
+        """Ce que le code-barres de l'etiquette contient.
+
+        Le numero de serie, sauf s'il porte un accent (« Repère A ») :
+        Code128 ne couvre que l'ASCII. On imprime alors le numero de l'ORDRE,
+        que tous les ecrans de scan savent deja lire, a condition que cet
+        ordre ne fabrique que cette menuiserie.
+        """
+        self.ensure_one()
+        nom = self.name or ""
+        if not nom.isascii() and ordre and ordre.lot_producing_ids == self:
+            return ordre.name
+        return nom
+
     def _fma_etiquette_vals(self, ordre=None):
         """Le contenu d'une etiquette, pret a imprimer."""
         self.ensure_one()
@@ -652,6 +666,9 @@ class StockLot(models.Model):
         # — lot saisi a la main, sans ligne de vente —, la ligne du lot.
         total = (ligne.product_uom_qty if ligne else 0) or (
             ordre.lot_line_id.product_qty if ordre.lot_line_id else 0)
+        code_barres = self._fma_image(
+            "Code128", self._fma_code_imprime(ordre),
+            width=900, height=140, quiet=1)
         return {
             "serie": self.name,
             "casier": self._fma_rang(),
@@ -681,18 +698,11 @@ class StockLot(models.Model):
             # 100 x 35 mm il n'y a de place que pour un seul code ; le numero
             # d'ordre reste ecrit en clair a cote.
             #
-            # CODE128 NE SAIT PAS ECRIRE UN ACCENT. Il ne couvre que l'ASCII,
-            # et les numeros de serie reprennent le nom de la ligne de
-            # commande : « A26-10-07831_Repère A - Entrée-001 » le faisait
-            # echouer. L'echec etait avale par _fma_image et le t-if du
-            # modele masquait simplement le code — l'etiquette sortait sans
-            # code-barres, sans rien dire. Le QR, lui, accepte l'UTF-8 : il
-            # prend la place du code-barres plutot que de laisser un trou.
-            "barcode_src": self._fma_image(
-                "Code128", self.name, width=900, height=140, quiet=1),
-            "serie_qr_src": "" if self._fma_image(
-                "Code128", self.name, width=900, height=140, quiet=1
-            ) else self._fma_image(
+            # Un numero accentue ne s'ecrit pas en Code128 : le code-barres
+            # prend alors le numero de l'ordre (cf. _fma_code_imprime). Le QR
+            # ne reste que pour une serie qu'aucun ordre ne designe seule.
+            "barcode_src": code_barres,
+            "serie_qr_src": "" if code_barres else self._fma_image(
                 "QR", self.name, width=260, height=260, barLevel="M"),
         }
 

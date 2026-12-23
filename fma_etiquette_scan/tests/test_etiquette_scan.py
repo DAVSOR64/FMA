@@ -184,6 +184,23 @@ class TestEtiquetteScan(EtiquetteScanCommon, TransactionCase):
         self.assertEqual(etiquette["serie"], debit.name)
         self.assertEqual(etiquette["of"], debit.name)
 
+    def test_13_repere_accentue_garde_un_code_barres(self):
+        """Code128 refuse les accents : le numero de l'ordre prend le relais."""
+        self.assertEqual(
+            self.serie2._fma_code_imprime(self.ordre2), self.serie2.name)
+        self.serie1.name = "A26-00-00099_Repère A - Entrée-001"
+        etiquette = self.serie1._fma_etiquette_vals()
+        self.assertTrue(etiquette["barcode_src"].startswith(
+            "data:image/png;base64,"))
+        self.assertEqual(etiquette["serie_qr_src"], "")
+        self.assertEqual(
+            etiquette["serie"], "A26-00-00099_Repère A - Entrée-001")
+        code = self.serie1._fma_code_imprime(self.ordre1)
+        self.assertEqual(code, self.ordre1.name)
+        self.assertEqual(
+            self.env["stock.lot"]._fma_trouver(code),
+            (self.serie1, self.ordre1))
+
     # --- Lecture du code --------------------------------------------------
     def test_20_trouver(self):
         Serie = self.env["stock.lot"]
