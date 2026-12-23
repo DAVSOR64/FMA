@@ -8,18 +8,15 @@ n'avait aucun niveau, donc aucun cycle, et la planification retombait sur le
 chainage historique. Corriger l'article a la main ne tenait pas : le
 reimport suivant y remettait une complexite vide.
 
-La saisie vit donc sur le LOT, et la regle est un ORDRE DE PRIORITE, pas un
-remplacement :
+La saisie vit donc sur le LOT. Le 21/12 elle ne faisait que combler les
+lignes vides ; le 23/12, david demande de pouvoir aussi la CORRIGER. La
+regle est donc devenue un REMPLACEMENT :
 
-* une ligne qui porte sa complexite LOGIKAL garde la sienne ;
-* la saisie ne vaut que s'il existe au moins une ligne qui n'en porte
-  aucune ;
-* entre les deux, c'est la plus haute par sequence qui fait le cycle.
-
-C'est le quatrieme cas qui compte le plus : un lot dont TOUTES les lignes
-portent leur complexite ignore la saisie, meme plus haute. Sans ce test, la
-saisie deviendrait une facon de forcer le cycle a la main, ce que le metier
-n'a pas demande.
+* une complexite saisie sur le lot fait le cycle, plus haute OU plus basse
+  que celle de LOGIKAL ;
+* vide, c'est LOGIKAL qui compte, comme avant (la plus haute des lignes) ;
+* la complexite LOGIKAL reste lisible a cote (fma_complexite_logikal_id),
+  pour voir ce qu'on corrige.
 
 Les ordres de fabrication ne sont jamais reecrits : leur complexite, leur
 score et leur etiquette restent ceux de LOGIKAL. Le grep du commit le
@@ -78,28 +75,33 @@ class TestComplexiteSaisie(TransactionCase):
         lot.fma_complexite_saisie_id = self.niveau_a
         self.assertEqual(lot._cycle_niveau(), self.niveau_a)
 
-    def test_logikal_plus_haut_que_la_saisie_l_emporte(self):
-        """B dans LOGIKAL, A saisi : B. La saisie ne fait jamais baisser."""
+    def test_sans_saisie_logikal_fait_le_niveau(self):
+        """Rien de saisi : la plus haute de LOGIKAL, comme avant le 21/12."""
         lot = self._lot([self.avec_b, self.sans])
-        lot.fma_complexite_saisie_id = self.niveau_a
         self.assertEqual(lot._cycle_niveau(), self.niveau_b)
+        self.assertEqual(lot.fma_complexite_logikal_id, self.niveau_b)
 
-    def test_la_saisie_plus_haute_que_logikal_l_emporte(self):
-        """B dans LOGIKAL, C saisi, et une ligne sans rien : C."""
-        lot = self._lot([self.avec_b, self.sans])
+    def test_la_saisie_peut_faire_baisser_le_niveau(self):
+        """B dans LOGIKAL, A saisi : A. C'est la correction du 23/12."""
+        lot = self._lot([self.avec_b])
+        lot.fma_complexite_saisie_id = self.niveau_a
+        self.assertEqual(lot._cycle_niveau(), self.niveau_a)
+        self.assertEqual(lot.fma_cycle_niveau_id, self.niveau_a)
+        # LOGIKAL reste affiche a cote, intact.
+        self.assertEqual(lot.fma_complexite_logikal_id, self.niveau_b)
+
+    def test_la_saisie_peut_faire_monter_le_niveau(self):
+        """B dans LOGIKAL sur toutes les lignes, C saisi : C."""
+        lot = self._lot([self.avec_b])
         lot.fma_complexite_saisie_id = self.niveau_c
         self.assertEqual(lot._cycle_niveau(), self.niveau_c)
 
-    def test_sans_ligne_vide_la_saisie_ne_compte_pas(self):
-        """TOUTES les lignes portent la leur : la saisie est ignoree.
-
-        C'est la garde qui empeche la saisie de devenir un reglage du cycle a
-        la main. C saisi, mais rien a completer : le niveau reste B.
-        """
+    def test_vider_la_saisie_rend_la_main_a_logikal(self):
+        """On efface la correction : LOGIKAL revient."""
         lot = self._lot([self.avec_b])
-        lot.fma_complexite_saisie_id = self.niveau_c
+        lot.fma_complexite_saisie_id = self.niveau_a
+        lot.fma_complexite_saisie_id = False
         self.assertEqual(lot._cycle_niveau(), self.niveau_b)
-        self.assertEqual(lot.fma_nb_lignes_sans_complexite, 0)
 
     def test_le_compteur_de_lignes_sans_complexite(self):
         """Il compte les lignes a completer, pas les lignes du lot."""

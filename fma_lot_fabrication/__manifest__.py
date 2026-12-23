@@ -376,7 +376,12 @@
     #   Le transfert ne se cherche plus par « reference_ids » : ce champ est
     #   porte par le mouvement et par l'ordre, rien ne dit qu'un transfert en
     #   porte un en 19.0.
-    "version": "19.0.1.122.0",
+    # 1.122.1 : la complexite saisie sur le lot REMPLACE celle de LOGIKAL
+    # pour choisir le cycle (avant : elle ne comblait que les lignes vides et
+    # ne pouvait jamais faire baisser le niveau). Toujours visible en tete,
+    # complexite LOGIKAL affichee a cote, bouton « Replanifier avec ce
+    # cycle » dans l'onglet Planning du cycle. Les OF ne sont pas modifies.
+    "version": "19.0.1.122.1",
     "category": "Manufacturing",
     "summary": "Mise en lot des menuiseries : commerce (devis) -> production (OF debit + OF assemblage)",
     "description": """

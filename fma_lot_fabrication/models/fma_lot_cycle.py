@@ -86,19 +86,30 @@ class FmaLotFabrication(models.Model):
         help="Les dates que le cycle donne, sans rien écrire. Elles se "
              "recalculent dès que la matrice ou le chiffrage changent.",
     )
-    # LA COMPLEXITE QUE LOGIKAL N'A PAS DONNEE (21/12/2026). Corriger
-    # l'article ne tient pas : le prochain reimport LOGIKAL y remet une
-    # complexite vide. La saisie vit donc sur le LOT, et ne sert qu'au choix
-    # du cycle — les ordres gardent la complexite de LOGIKAL.
+    # LA COMPLEXITE DU LOT, SAISIE DANS ODOO (21/12, puis 23/12/2026).
+    # Corriger l'article ne tient pas : le prochain reimport LOGIKAL y remet
+    # la valeur du chiffrage. La saisie vit donc sur le LOT. Le 21/12 elle ne
+    # comblait que les lignes vides ; le 23/12, david veut aussi pouvoir
+    # CORRIGER une complexite LOGIKAL : renseignee, elle remplace celle du
+    # chiffrage pour le choix du cycle. Elle ne sert qu'a cela — les ordres
+    # gardent la complexite de LOGIKAL.
     fma_complexite_saisie_id = fields.Many2one(
         "fma.complexite.niveau",
         string="Complexité saisie",
         tracking=True,
         ondelete="restrict",
-        help="À renseigner quand LOGIKAL n'a pas donné la complexité. Elle "
-             "vaut pour les lignes dont l'article n'en porte aucune et sert "
-             "uniquement au choix du cycle : les OF ne sont pas modifiés. "
-             "Cliquer ensuite sur la planification du cycle pour redater.",
+        help="Complexité du lot saisie dans Odoo, quand LOGIKAL ne l'a pas "
+             "donnée ou pour la corriger. Renseignée, elle REMPLACE celle de "
+             "LOGIKAL pour choisir le cycle ; vide, c'est LOGIKAL qui compte. "
+             "Les OF ne sont pas modifiés. Cliquer ensuite sur « Replanifier "
+             "avec ce cycle » pour redater.",
+    )
+    fma_complexite_logikal_id = fields.Many2one(
+        "fma.complexite.niveau",
+        string="Complexité LOGIKAL",
+        compute="_compute_fma_cycle",
+        help="La complexité la plus haute que LOGIKAL donne aux lignes du "
+             "lot, sans tenir compte de la saisie. Pour voir ce qu'on corrige.",
     )
     fma_nb_lignes_sans_complexite = fields.Integer(
         string="Lignes sans complexité LOGIKAL",
@@ -156,8 +167,8 @@ class FmaLotFabrication(models.Model):
                 if lot._cycle_ligne_sans_complexite(ligne)
             )
 
-    def _cycle_niveau(self):
-        """La complexite la plus haute du lot, ou un recordset vide.
+    def _cycle_niveau_logikal(self):
+        """La complexite la plus haute que LOGIKAL donne au lot, ou vide.
 
         L'article porte la complexite telle que LOGIKAL l'ecrit : « A », ou
         « A*3 » quand le chiffreur y joint un nombre de reperes. Seule la
@@ -167,14 +178,6 @@ class FmaLotFabrication(models.Model):
         « Plus haute » se lit dans la sequence du referentiel, et non dans
         l'ordre alphabetique : le jour ou un niveau s'intercale, l'ecran de
         configuration suffit a le placer.
-
-        LOGIKAL D'ABORD, LA SAISIE DU LOT POUR LES LIGNES QUI N'ONT RIEN
-        (21/12/2026). Si au moins une ligne ne porte aucune complexite
-        LOGIKAL et que le lot porte une « Complexite saisie », ce niveau
-        entre dans la comparaison : la plus haute des deux l'emporte. Quand
-        toutes les lignes portent la leur, la saisie ne compte pas. Elle ne
-        touche jamais les ordres de fabrication — ni leur complexite, ni leur
-        score, ni leur etiquette : elle ne sert qu'a choisir le cycle.
         """
         self.ensure_one()
         Niveau = self.env["fma.complexite.niveau"]
@@ -184,22 +187,35 @@ class FmaLotFabrication(models.Model):
             if niveau.code
         }
         retenu = Niveau
-        ligne_sans_complexite = False
         for ligne in self._cycle_lignes():
             produit = ligne.product_id
             texte = produit.fma_complexite if "fma_complexite" in produit._fields else ""
-            if self._cycle_ligne_sans_complexite(ligne):
-                ligne_sans_complexite = True
             for brut in (texte or "").splitlines():
                 code = brut.partition("*")[0].strip().upper()
                 niveau = par_code.get(code)
                 if niveau and (not retenu or niveau.sequence > retenu.sequence):
                     retenu = niveau
-        saisi = self.fma_complexite_saisie_id
-        if ligne_sans_complexite and saisi:
-            if not retenu or saisi.sequence > retenu.sequence:
-                retenu = saisi
         return retenu
+
+    def _cycle_niveau(self):
+        """La complexite qui choisit le cycle du lot, ou un recordset vide.
+
+        LA SAISIE DU LOT D'ABORD, LOGIKAL A DEFAUT (23/12/2026). Une
+        « Complexite saisie » sur le lot REMPLACE celle du chiffrage, qu'elle
+        soit plus haute ou plus basse : c'est la correction de l'atelier, elle
+        fait foi. Vide, on lit LOGIKAL comme avant (la plus haute des lignes).
+
+        Le 21/12 la saisie ne comblait que les lignes sans complexite et ne
+        pouvait jamais faire baisser le niveau : david a demande le 23/12 de
+        pouvoir aussi la MODIFIER, ce que cette regle-la interdisait.
+
+        Elle ne touche jamais les ordres de fabrication — ni leur complexite,
+        ni leur score, ni leur etiquette : elle ne sert qu'a choisir le cycle.
+        """
+        self.ensure_one()
+        if self.fma_complexite_saisie_id:
+            return self.fma_complexite_saisie_id
+        return self._cycle_niveau_logikal()
 
     @api.depends("line_ids.product_qty", "line_ids.product_id",
                  "fma_complexite_saisie_id")
@@ -207,6 +223,7 @@ class FmaLotFabrication(models.Model):
         Regle = self.env["fma.cycle.regle"]
         for lot in self:
             lot.fma_cycle_nb_menuiseries = lot._cycle_nb_menuiseries()
+            lot.fma_complexite_logikal_id = lot._cycle_niveau_logikal()
             lot.fma_cycle_niveau_id = lot._cycle_niveau()
             lot.fma_cycle_id = False
             if not lot.fma_cycle_niveau_id or not lot.fma_cycle_nb_menuiseries:
@@ -237,9 +254,10 @@ class FmaLotFabrication(models.Model):
             raise UserError(_(
                 "Le lot %(lot)s ne porte aucune complexité exploitable. "
                 "Aucun des %(nb)s article(s) de ses lignes ne porte celle du "
-                "chiffrage LOGIKAL (A, B, C, D ou E) : %(articles)s. Si elle "
-                "manque dans LOGIKAL, saisissez-la sur le lot (champ "
-                "Complexité saisie) puis replanifiez.",
+                "chiffrage LOGIKAL (A, B, C, D ou E) : %(articles)s. "
+                "Saisissez-la sur le lot (onglet Planning du cycle, champ "
+                "Complexité saisie) puis cliquez sur « Replanifier avec ce "
+                "cycle ».",
                 lot=self.display_name,
                 nb=len(lignes),
                 articles=", ".join(
